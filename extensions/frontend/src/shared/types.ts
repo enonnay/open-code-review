@@ -58,6 +58,7 @@ export interface ProviderEntry {
 }
 
 export interface OcrConfig {
+  revision?: string;
   provider?: string;
   model?: string;
   providers: Record<string, ProviderEntry>;

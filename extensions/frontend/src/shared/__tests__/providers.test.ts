@@ -4,6 +4,7 @@
 import { PROVIDER_PRESETS as generatedPresets } from '../providers.generated';
 import { isPresetProvider, lookupPreset, mergeModelLists, PROVIDER_PRESETS, usesAmbientAuth } from '../providers';
 import { buildOfficialSaveEntries, detectInitialTab, isConfigReady, isValidProviderName } from '../configUtils';
+import { testConnectionRequest } from '../messages';
 import { OcrConfig } from '../types';
 
 describe('generated provider presets', () => {
@@ -40,6 +41,7 @@ describe('generated provider presets', () => {
     expect(preset).toBeDefined();
     const model = preset?.models[0] ?? '';
     const config: OcrConfig = {
+      revision: 'a'.repeat(64),
       provider: name,
       model: '',
       providers: { [name]: { model } },
@@ -49,10 +51,13 @@ describe('generated provider presets', () => {
     };
     expect(detectInitialTab(config)).toBe('official');
     expect(isConfigReady(config)).toBe(true);
-    expect(buildOfficialSaveEntries(name, model, '', false)).toEqual([
+    const entries = buildOfficialSaveEntries(name, model, '', false);
+    expect(entries).toEqual([
       { key: 'provider', value: name },
       { key: `providers.${name}.model`, value: model },
     ]);
+    expect(testConnectionRequest(config, entries)).toEqual({ type: 'testConnection', entries, revision: config.revision });
+    expect(testConnectionRequest(null, entries).revision).toBeNull();
   });
 
   it('preserves the Bedrock authentication and Responses protocol metadata', () => {

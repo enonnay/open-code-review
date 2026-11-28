@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 alibaba/open-code-review Contributors
 
+import { createHash } from 'crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'fs';
 import { homedir, tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { ConfigEntry } from '@shared/configUtils';
+import { resolveLocale, t } from '@shared/i18n';
+import { env } from 'vscode';
 import { OcrConfig } from '@shared/types';
 import { CliService } from './CliService';
 import { applyConfigEntries, RawConfig } from './configDraft';
 import { parseConfig, toConfigSetArgs } from './configParse';
+
+function revisionOf(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
 
 export class ConfigService {
   constructor(private cli: CliService) {}
@@ -17,11 +24,21 @@ export class ConfigService {
     return join(homedir(), '.opencodereview', 'config.json');
   }
 
-  read(): OcrConfig | null {
-    const p = this.configPath();
-    if (!existsSync(p)) return null;
+  private readText(): string | null {
     try {
-      return parseConfig(readFileSync(p, 'utf8'));
+      return readFileSync(this.configPath(), 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  read(): OcrConfig | null {
+    try {
+      const text = this.readText();
+      if (text === null) return null;
+      const config = parseConfig(text.trim() ? text : '{}');
+      return config && { ...config, revision: revisionOf(text) };
     } catch {
       return null;
     }
@@ -71,14 +88,18 @@ export class ConfigService {
   }
 
   /** Run ocr llm test with an isolated temporary HOME without modifying ~/.opencodereview/config.json. */
-  async testWithEntries(entries: ConfigEntry[]): Promise<{ ok: boolean; message?: string }> {
-    const draft = applyConfigEntries(this.readRaw(), entries);
+  async testWithEntries(entries: ConfigEntry[], revision: string | null): Promise<{ ok: boolean; message?: string }> {
+    const text = this.readText();
+    if (revision !== (text === null ? null : revisionOf(text))) {
+      return { ok: false, message: t(resolveLocale(env.language), 'ext.config.profileChanged') };
+    }
+    const draft = applyConfigEntries(text?.trim() ? JSON.parse(text) as RawConfig : {}, entries);
     const testHome = mkdtempSync(join(tmpdir(), 'ocr-test-home-'));
     const configDir = join(testHome, '.opencodereview');
     const configPath = join(configDir, 'config.json');
-    mkdirSync(configDir, { recursive: true, mode: 0o700 });
-    writeFileSync(configPath, JSON.stringify(draft, null, 2), { encoding: 'utf8', mode: 0o600 });
     try {
+      mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      writeFileSync(configPath, JSON.stringify(draft, null, 2), { encoding: 'utf8', mode: 0o600 });
       return await this.cli.testConnection({ home: testHome });
     } finally {
       if (existsSync(testHome)) rmSync(testHome, { recursive: true, force: true });

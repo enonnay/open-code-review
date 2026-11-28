@@ -5,7 +5,7 @@ import {
   CliResult, CliRunOptions, CommentSyncState, EnvCheckResult, FileChange, GitState, LogLine,
   OcrConfig, ReviewMode, ReviewState,
 } from './types';
-import { ConfigPanelFocus } from './configUtils';
+import { ConfigEntry, ConfigPanelFocus } from './configUtils';
 import { SupportedLocale } from './i18n';
 
 export type WebviewToHost =
@@ -23,13 +23,17 @@ export type WebviewToHost =
   | { type: 'getConfig' }
   | { type: 'setConfig'; key: string; value: string }
   | { type: 'setConfigBatch'; entries: { key: string; value: string }[] }
-  | { type: 'testConnection'; entries: { key: string; value: string }[] }
+  | { type: 'testConnection'; entries: ConfigEntry[]; revision: string | null }
   | { type: 'checkCli' }
   | { type: 'checkEnvironment' }
   | { type: 'installCli' }
   | { type: 'copyToClipboard'; text: string }
   | { type: 'jumpToComment'; index: number }
   | { type: 'commentAction'; index: number; action: 'apply' | 'discard' | 'falsePositive' };
+
+export function testConnectionRequest(config: OcrConfig | null, entries: ConfigEntry[]) {
+  return { type: 'testConnection' as const, entries, revision: config?.revision ?? null };
+}
 
 export type HostToWebview =
   | { type: 'init'; config: OcrConfig | null; gitState: GitState; locale: SupportedLocale }

@@ -139,6 +139,7 @@ data class OcrConfig(
     val customProviders: Map<String, ProviderEntry> = emptyMap(),
     val llm: LlmConfig = LlmConfig(),
     val language: String = "Chinese",
+    val revision: String? = null,
 )
 
 /** [sha] is the 7-character short hash, matching the frontend's truncation rule. */

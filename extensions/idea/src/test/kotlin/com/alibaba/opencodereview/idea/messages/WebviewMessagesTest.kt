@@ -216,7 +216,7 @@ class WebviewMessagesTest {
 
     @Test
     fun `setConfigBatch and testConnection parse entries`() {
-        val json = """{"type":"%s","entries":[{"key":"provider","value":"kimi"},{"key":"model","value":""}]}"""
+        val json = """{"type":"%s","entries":[{"key":"provider","value":"kimi"},{"key":"model","value":""}],"revision":"abc"}"""
         val batch = parse(json.format("setConfigBatch")) as WebviewToHost.SetConfigBatch
         assertEquals(2, batch.entries.size)
         assertEquals("provider", batch.entries[0].key)
@@ -225,6 +225,10 @@ class WebviewMessagesTest {
 
         val test = parse(json.format("testConnection")) as WebviewToHost.TestConnection
         assertEquals(batch.entries, test.entries)
+        assertEquals("abc", test.revision)
+        assertNull((parse("""{"type":"testConnection","revision":null}""") as WebviewToHost.TestConnection).revision)
+        assertEquals("", (parse("""{"type":"testConnection"}""") as WebviewToHost.TestConnection).revision)
+        assertEquals("", (parse("""{"type":"testConnection","revision":false}""") as WebviewToHost.TestConnection).revision)
     }
 
     @Test

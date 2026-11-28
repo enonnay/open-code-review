@@ -86,7 +86,7 @@ class ConfigPanelRouter(
             }
 
             is WebviewToHost.TestConnection -> {
-                val (ok, message) = config.testWithEntries(msg.entries)
+                val (ok, message) = config.testWithEntries(msg.entries, msg.revision)
                 post(ConfigPanelHostToWebview.ConnectionResult(ok, message))
             }
 
@@ -138,7 +138,7 @@ class ConfigPanelRouter(
      */
     private fun sendInit() {
         val focus = takePendingFocus()
-        val current = config.read()
+        val current = config.readForPanel()
         post(
             ConfigPanelHostToWebview.Init(
                 config = current,

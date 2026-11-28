@@ -72,7 +72,9 @@ export class ConfigPanelProvider implements vscode.Disposable {
       await this.handleMessage(msg);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      this.post({ type: 'panelError', message });
+      this.post(msg.type === 'testConnection'
+        ? { type: 'connectionResult', ok: false, message }
+        : { type: 'panelError', message });
     }
   }
 
@@ -107,7 +109,7 @@ export class ConfigPanelProvider implements vscode.Disposable {
         this.notifyConfig(this.config.read());
         break;
       case 'testConnection': {
-        const r = await this.config.testWithEntries(msg.entries);
+        const r = await this.config.testWithEntries(msg.entries, msg.revision);
         this.post({ type: 'connectionResult', ok: r.ok, message: r.message });
         break;
       }

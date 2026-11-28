@@ -4,7 +4,9 @@
 package com.alibaba.opencodereview.idea.services
 
 import com.alibaba.opencodereview.idea.model.ConfigEntry
+import com.alibaba.opencodereview.idea.model.HostStrings
 import com.alibaba.opencodereview.idea.model.OcrJson
+import com.alibaba.opencodereview.idea.model.currentIdeLocale
 import com.intellij.openapi.diagnostic.Logger
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.JsonArray
@@ -25,11 +27,18 @@ typealias RawConfig = MutableMap<String, JsonElement>
 
 fun emptyRawConfig(): RawConfig = mutableMapOf()
 
+private fun parseRawObject(text: String): RawConfig =
+    if (text.isBlank()) emptyRawConfig() else OcrJson.parseToJsonElement(text).jsonObject.toMutableMap()
+
+internal fun connectionTestDraft(raw: String?, revision: String?, entries: List<ConfigEntry>): RawConfig {
+    require(raw?.let(::configRevision) == revision) { HostStrings.t(currentIdeLocale(), "ext.config.profileChanged") }
+    return applyConfigEntries(parseRawObject(raw.orEmpty()), entries)
+}
+
 /** Parses the config file text; blank input or invalid JSON yields an empty draft (semantically "no configuration" for callers). */
 fun parseRawConfig(text: String): RawConfig {
-    if (text.isBlank()) return emptyRawConfig()
     return runCatching {
-        OcrJson.parseToJsonElement(text).jsonObject.toMutableMap()
+        parseRawObject(text)
     }.getOrElse {
         // JSON parse failures are logged here -- the outer runCatching in readRaw only catches IO errors,
         // so a JSON error swallowed here would never reach it.

@@ -9,10 +9,25 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ConfigDraftTest {
+
+    @Test
+    fun `connection tests use the exact profile displayed with the form`() {
+        val raw = """{"provider":"custom","custom_providers":{"custom":{"api_key":"saved","model":"old"}}}"""
+        val shown = parseConfig(raw)!!.revision
+        val form = listOf(ConfigEntry("provider", "custom"), ConfigEntry("custom_providers.custom.model", "edited"))
+        val expected = parseRawConfig(raw.replace("old", "edited"))
+        assertEquals(expected, connectionTestDraft(raw, shown, form))
+        assertFailsWith<IllegalArgumentException> { connectionTestDraft(raw.replace("saved", "rotated"), shown, form) }
+        assertFailsWith<IllegalArgumentException> { connectionTestDraft(null, shown, form) }
+        assertFailsWith<IllegalArgumentException> { connectionTestDraft(raw, null, form) }
+        assertEquals(connectionTestDraft(null, null, form), connectionTestDraft("  ", configRevision("  "), form))
+        assertFailsWith<IllegalArgumentException> { connectionTestDraft("{", configRevision("{"), form) }
+    }
 
     @Test
     fun `explicitly created dotted providers retain all draft fields`() {

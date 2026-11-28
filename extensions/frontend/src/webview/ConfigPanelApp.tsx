@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 alibaba/open-code-review Contributors
 
+import { testConnectionRequest } from '../shared/messages';
 import { I18nContext, resolveLocale } from './I18nProvider';
 import { useCallback, useEffect, useReducer } from 'preact/hooks';
 import { bridge } from './bridge';
@@ -61,7 +62,7 @@ export function ConfigPanelApp() {
         onCheckCli={() => runEnvCheck(dispatch)}
         onCheckEnv={() => runEnvCheck(dispatch)}
         onCopy={(text) => bridge.post({ type: 'copyToClipboard', text })}
-        onTest={(entries) => { dispatch({ type: 'testingConn' }); bridge.post({ type: 'testConnection', entries }); }}
+        onTest={(entries) => { dispatch({ type: 'testingConn' }); bridge.post(testConnectionRequest(state.config, entries)); }}
         onSave={(entries) => bridge.post({ type: 'setConfigBatch', entries })}
         onClearConnTest={clearConnTest}
         onDeleteCustomProvider={(name) => bridge.post({ type: 'deleteCustomProvider', name })}

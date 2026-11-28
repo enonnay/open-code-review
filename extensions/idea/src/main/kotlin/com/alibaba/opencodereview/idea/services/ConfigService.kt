@@ -14,6 +14,7 @@ import kotlin.jvm.Synchronized
 import java.io.IOException
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 
@@ -30,6 +31,16 @@ class ConfigService(
 
     private fun configPath(): File =
         File(File(System.getProperty("user.home"), ".opencodereview"), "config.json")
+
+    private fun readProfileText(): String? = try {
+        Files.readString(configPath().toPath())
+    } catch (_: NoSuchFileException) {
+        null
+    }
+
+    fun readForPanel(): OcrConfig? = readProfileText()?.let { raw ->
+        parseConfig(raw) ?: OcrConfig(revision = configRevision(raw))
+    }
 
     /** Reads the file and converts it to the plugin's internal camelCase config; returns null when the file is missing or invalid. */
     fun read(): OcrConfig? {
@@ -152,8 +163,14 @@ class ConfigService(
      * Runs `ocr llm test` on an isolated temporary HOME, never touching the user's real config file.
      * Returns (success, failure reason).
      */
-    fun testWithEntries(entries: List<ConfigEntry>): Pair<Boolean, String?> {
-        val draft = applyConfigEntries(readRaw(), entries)
+    fun testWithEntries(entries: List<ConfigEntry>, revision: String?): Pair<Boolean, String?> {
+        val draft = try {
+            connectionTestDraft(readProfileText(), revision, entries)
+        } catch (e: IOException) {
+            return false to (e.message ?: e.javaClass.simpleName)
+        } catch (e: IllegalArgumentException) {
+            return false to (e.message ?: e.javaClass.simpleName)
+        }
         val testHome = runCatching {
             Files.createTempDirectory("ocr-test-home-").toFile()
         }.getOrElse {

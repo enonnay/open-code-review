@@ -106,6 +106,7 @@ export function ConfigView({
     />
   ) : (
     <ProviderStep
+      key={config?.revision}
       wide={wide}
       config={config}
       tab={tab}

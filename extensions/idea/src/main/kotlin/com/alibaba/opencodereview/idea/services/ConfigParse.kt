@@ -7,6 +7,8 @@ import com.alibaba.opencodereview.idea.model.LlmConfig
 import com.alibaba.opencodereview.idea.model.OcrConfig
 import com.alibaba.opencodereview.idea.model.OcrJson
 import com.alibaba.opencodereview.idea.model.ProviderEntry
+import java.security.MessageDigest
+import java.util.HexFormat
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -48,6 +50,9 @@ private fun parseProviderMap(raw: JsonElement?): Map<String, ProviderEntry> {
     return obj.mapValues { (_, entry) -> parseProviderEntry(entry) }
 }
 
+internal fun configRevision(raw: String): String =
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8)))
+
 /**
  * Parses the config file content. Blank input returns null; invalid JSON throws
  * (caught by [ConfigService] and treated as "no configuration").
@@ -69,6 +74,7 @@ fun parseConfig(raw: String): OcrConfig? {
             authHeader = llm.strAt("auth_header"),
         ),
         language = j.strAt("language").ifEmpty { "Chinese" },
+        revision = configRevision(raw),
     )
 }
 
