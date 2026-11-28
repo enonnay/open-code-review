@@ -3,11 +3,16 @@
 
 package com.alibaba.opencodereview.idea.services
 
+import java.nio.file.NoSuchFileException
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class ShellEnvTest {
+    @get:Rule val temp = TemporaryFolder()
 
     private val delim = "_OCR_ENV_DELIM_"
 
@@ -60,13 +65,20 @@ class ShellEnvTest {
     }
 
     @Test
-    fun `forShell preserves the command and may only prepend cmd`() {
-        // Assert only the platform-independent properties: preserve the entire original command at the end,
-        // and allow only a cmd.exe /c prefix, needed to interpret npm/ocr .cmd files on Windows.
-        val command = listOf("/usr/local/bin/npm", "install", "-g", "pkg")
-        val wrapped = ShellEnv.forShell(command)
-        assertEquals(command, wrapped.takeLast(command.size))
-        val prefix = wrapped.dropLast(command.size)
-        assertTrue(prefix.isEmpty() || prefix == listOf("cmd.exe", "/c"), "Unexpected prefix: $prefix")
+    fun `Windows resolves the CLI and Node outside the workspace`() {
+        val project = temp.newFolder("project")
+        val prefix = temp.newFolder("npm prefix")
+        val runtime = temp.newFolder("runtime")
+        project.resolve("ocr.exe").createNewFile()
+        project.resolve("node.exe").createNewFile()
+        prefix.resolve("ocr.cmd").createNewFile()
+        val launcher = prefix.resolve("node_modules/@alibaba-group/open-code-review/bin/ocr.js")
+        launcher.parentFile.mkdirs()
+        launcher.createNewFile()
+        val node = runtime.resolve("node.exe").apply { createNewFile() }
+        val path = ".;;$project;$prefix;$runtime"
+        assertEquals(listOf(node.canonicalPath, launcher.canonicalPath), ShellEnv.windowsCommand("ocr", project, path))
+        assertFailsWith<NoSuchFileException> { ShellEnv.windowsCommand("ocr", project, ".;$project") }
+        assertFailsWith<NoSuchFileException> { ShellEnv.windowsCommand("node", project, ".;$project") }
     }
 }

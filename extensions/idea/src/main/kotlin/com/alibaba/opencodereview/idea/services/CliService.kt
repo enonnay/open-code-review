@@ -12,6 +12,7 @@ import com.alibaba.opencodereview.idea.model.LogLevel
 import com.alibaba.opencodereview.idea.model.LogLine
 import com.alibaba.opencodereview.idea.model.currentIdeLocale
 import com.intellij.openapi.diagnostic.thisLogger
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.concurrency.AppExecutorUtil
 import java.io.File
 import java.io.IOException
@@ -26,13 +27,12 @@ class CliException(message: String, val exitCode: Int, val stdout: String) : Run
  * resolved to absolute paths by `resolveBin`. A bare command name plus the inherited environment cannot run in a
  * GUI-launched IDEA. All methods here are blocking; callers must run them on a background thread.
  */
-class CliService(private val cliPath: String = "ocr") {
+class CliService @JvmOverloads constructor(private val cliPath: String = "ocr", private val projectDir: File? = null) {
 
     private companion object {
         const val ENV_CACHE_TTL_MS = 5 * 60 * 1000L
         const val PROBE_TIMEOUT_MS = 10_000L
         const val FORCE_KILL_DELAY_MS = 3_000L
-        const val NPM_PACKAGE = "@alibaba-group/open-code-review"
     }
 
     /** Installation has a separate lifecycle from review and configuration commands. */
@@ -56,6 +56,10 @@ class CliService(private val cliPath: String = "ocr") {
 
     fun isAvailable(): Boolean = checkEnvironment().ocr.ok
 
+    private fun toolCommand(bin: String, cwd: File = File(System.getProperty("user.dir"))): List<String> =
+        if (SystemInfo.isWindows) ShellEnv.windowsCommand(bin, projectDir ?: cwd)
+        else listOf(ShellEnv.resolveBin(bin))
+
     /** Probes node -> npm -> ocr in order with short-circuiting: once one is unavailable the rest fail immediately, avoiding pointless waits. */
     fun checkEnvironment(force: Boolean = false): EnvCheckResult {
         if (!force) getCachedEnvironment()?.let { return it }
@@ -68,8 +72,7 @@ class CliService(private val cliPath: String = "ocr") {
     }
 
     private fun probeCommand(bin: String): EnvToolStatus = runCatching {
-        // The arguments are fixed (--version), so shell wrapping is safe (on Windows npm/ocr are .cmd files, which cannot run without a shell).
-        val process = ProcessBuilder(ShellEnv.forShell(listOf(ShellEnv.resolveBin(bin), "--version")))
+        val process = ProcessBuilder(toolCommand(bin) + "--version")
             .withShellEnv()
             .redirectErrorStream(true)
             .start()
@@ -108,11 +111,10 @@ class CliService(private val cliPath: String = "ocr") {
         val args = listOf("install", "-g", NPM_PACKAGE, "--loglevel", "http", "--no-progress")
         onLog(LogLine("$ npm ${args.joinToString(" ")}"))
         return runCatching {
-            // The arguments are all fixed values; as in probeCommand, shell wrapping is safe so npm.cmd can run on Windows.
             // Finalize the previous install (if any) before starting a new one, so two npm installs never race on
             // the global npm cache/lockfile.
             installProcess.getAndSet(null)?.let(::killStaleInstall)
-            val process = ProcessBuilder(ShellEnv.forShell(listOf(ShellEnv.resolveBin("npm")) + args))
+            val process = ProcessBuilder(toolCommand("npm") + args)
                 // npm may still draw progress bars when not a TTY; force them off and strip color, otherwise the log fills with escape sequences.
                 .withShellEnv("npm_config_progress" to "false", "npm_config_color" to "false")
                 .redirectErrorStream(true)
@@ -162,7 +164,7 @@ class CliService(private val cliPath: String = "ocr") {
     /**
      * Runs arbitrary CLI arguments: stderr is streamed back line by line, the full stdout is returned at the end,
      * and a non-zero exit throws CliException.
-     * Deliberately not forShell -- args contain user input, and shell wrapping would enlarge the injection surface.
+     * Arguments go directly to the executable, including values containing shell metacharacters.
      */
     fun runRaw(
         args: List<String>,
@@ -172,7 +174,7 @@ class CliService(private val cliPath: String = "ocr") {
         cancellation: CliCancellation? = null,
     ): String {
         cancellation?.checkCancelled()
-        val process = ProcessBuilder(listOf(ShellEnv.resolveBin(cliPath)) + args)
+        val process = ProcessBuilder(toolCommand(cliPath, cwd) + args)
             .directory(cwd)
             .withShellEnv(*envExtra.toList().toTypedArray())
             .start()

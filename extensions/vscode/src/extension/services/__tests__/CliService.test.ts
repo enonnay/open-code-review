@@ -3,12 +3,13 @@
 
 // src/extension/services/__tests__/CliService.test.ts
 process.env.OCR_SKIP_SHELL_RESOLVE = '1';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { ReviewMode } from '@shared/types';
 import { CliService } from '../CliService';
 import { ReviewSession } from '../ReviewSession';
+import * as shellEnv from '../shellEnv';
 
 describe('CliService.isAvailable', () => {
   it('returns true for the available node command', async () => {
@@ -37,7 +38,7 @@ describe('CliService probe shell option', () => {
     }
   });
 
-  it('passes shell: true to probeCommand on Windows', async () => {
+  it('skips an unrecognized npm shim and runs the installed JS entry through Node on Windows', async () => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
     const mockProc = {
       stdout: { on: jest.fn() },
@@ -47,14 +48,47 @@ describe('CliService probe shell option', () => {
     };
     spawnSpy.mockReturnValue(mockProc as any);
 
-    const svc = new CliService('node');
-    await (svc as any).probeCommand('npm');
+    const prefix = mkdtempSync(join(tmpdir(), 'ocr-npm-probe-'));
+    const launcher = join(prefix, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    const node = join(prefix, 'node.exe');
+    const shimDir = join(prefix, 'shims');
+    const env = jest.spyOn(shellEnv, 'getShellEnv').mockReturnValue({ Path: shimDir + ';' + prefix });
+    try {
+      mkdirSync(shimDir);
+      writeFileSync(join(shimDir, 'npm.cmd'), '');
+      mkdirSync(join(prefix, 'node_modules', 'npm', 'bin'), { recursive: true });
+      for (const file of [launcher, node, join(prefix, 'npm.cmd')]) writeFileSync(file, '');
+      await (new CliService() as any).probeCommand('npm');
+      expect(spawnSpy).toHaveBeenCalledWith(
+        realpathSync.native(node), [realpathSync.native(launcher), '--version'], expect.objectContaining({ shell: false }),
+      );
+    } finally {
+      env.mockRestore();
+      rmSync(prefix, { recursive: true, force: true });
+    }
+  });
 
-    expect(spawnSpy).toHaveBeenCalledWith(
-      'npm',
-      ['--version'],
-      expect.objectContaining({ shell: true }),
-    );
+  it('rejects Windows launcher paths inside the opened workspace or its real directory', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const root = mkdtempSync(join(tmpdir(), 'ocr-path-'));
+    try {
+      const project = join(root, 'project');
+      const opened = join(root, 'opened');
+      const tools = join(root, 'tools');
+      const linked = join(project, 'linked');
+      mkdirSync(project);
+      mkdirSync(tools);
+      symlinkSync(project, opened, 'junction');
+      symlinkSync(tools, linked, 'junction');
+      for (const dir of [project, tools]) writeFileSync(join(dir, 'ocr.exe'), '');
+      const cli = new CliService() as any;
+      for (const dir of [project, opened, linked, join(opened, 'linked')]) {
+        expect(() => cli.command(['review'], opened, { Path: dir })).toThrow('Cannot find the installed ocr executable');
+      }
+      expect(cli.command(['review'], opened, { Path: tools })[0]).toBe(realpathSync.native(join(tools, 'ocr.exe')));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('does not pass shell to probeCommand on non-Windows platforms', async () => {

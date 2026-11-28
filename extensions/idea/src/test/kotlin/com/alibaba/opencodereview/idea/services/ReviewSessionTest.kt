@@ -20,18 +20,16 @@ class ReviewSessionTest {
 
     private fun runFailedCli(stdout: String, exitCode: Int = 1): CliResult? {
         val dir = temp.newFolder()
-        val windows = File.separatorChar == '\\'
-        val script = File(dir, if (windows) "ocr.cmd" else "ocr")
-        script.writeText(if (windows) {
-            "@echo off\r\ntype result.json\r\necho Error: provider timed out 1>&2\r\nexit /b $exitCode\r\n"
-        } else {
-            "#!/bin/sh\ncat result.json\necho 'Error: provider timed out' >&2\nexit $exitCode\n"
-        })
-        if (!windows) check(script.setExecutable(true))
+        // The CLI's first argument is "review", so java loads this fixture from the working directory.
+        checkNotNull(javaClass.getResourceAsStream("/review.class")).use { input ->
+            File(dir, "review.class").outputStream().use { input.copyTo(it) }
+        }
+        File(dir, "exit-code").writeText(exitCode.toString())
+        val java = File(System.getProperty("java.home"), if (File.separatorChar == '\\') "bin/java.exe" else "bin/java")
         File(dir, "result.json").writeText(stdout)
         var terminal: Pair<ReviewState, String?>? = null
         var delivered: CliResult? = null
-        ReviewSession(CliService(script.absolutePath), dir).run(CliRunOptions(), object : SessionCallbacks {
+        ReviewSession(CliService(java.absolutePath), dir).run(CliRunOptions(), object : SessionCallbacks {
             override fun onState(state: ReviewState, error: String?) { terminal = state to error }
             override fun onLog(line: LogLine) {}
             override fun onDone(result: CliResult) { delivered = result }

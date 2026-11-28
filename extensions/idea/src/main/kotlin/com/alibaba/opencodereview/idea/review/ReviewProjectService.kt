@@ -48,7 +48,7 @@ class ReviewProjectService(private val project: Project) : Disposable {
         const val NOTIFICATION_GROUP = "Open Code Review"
     }
 
-    private val cli = CliService()
+    private val cli = CliService(projectDir = projectDir())
     private val git = GitService(project)
     private val config = ConfigService(cli, projectDir())
     private val comments = CommentService(project, git, notify = ::notifyComment, locale = ::currentLocale)

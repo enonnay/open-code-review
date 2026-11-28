@@ -144,6 +144,11 @@ val frontendBuild by tasks.registering(Exec::class) {
 }
 
 tasks {
+    test {
+        // ReviewSessionTest launches a child JVM whose fixture class is in its working directory.
+        environment("CLASSPATH", ".")
+    }
+
     withType<JavaCompile> {
         sourceCompatibility = "21"
         targetCompatibility = "21"

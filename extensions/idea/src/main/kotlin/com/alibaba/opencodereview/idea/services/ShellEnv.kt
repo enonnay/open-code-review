@@ -4,11 +4,14 @@
 package com.alibaba.opencodereview.idea.services
 
 import com.intellij.openapi.diagnostic.thisLogger
+import java.io.File
+import java.nio.file.NoSuchFileException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 private const val DELIM = "_OCR_ENV_DELIM_"
 private const val SHELL_TIMEOUT_MS = 5_000L
+internal const val NPM_PACKAGE = "@alibaba-group/open-code-review"
 
 /** Command-name whitelist: only alphanumerics . _ / - are allowed, so path concatenation cannot become shell injection. */
 private val BIN_NAME_REGEX = Regex("^[a-zA-Z0-9._/-]+$")
@@ -91,12 +94,41 @@ object ShellEnv {
         return result
     }
 
-    /**
-     * Adds a shell prefix for a command (Windows: cmd.exe /c). Only for fixed-argument commands (--version and
-     * the like); commands that carry user input must never be wrapped in a shell.
-     */
-    fun forShell(command: List<String>): List<String> =
-        if (isWindows) listOf("cmd.exe", "/c") + command else command
+    internal fun windowsCommand(bin: String, projectDir: File, searchPath: String = System.getenv("PATH").orEmpty()): List<String> {
+        val explicit = File(bin)
+        if (explicit.isAbsolute && explicit.extension.equals("exe", ignoreCase = true)) return listOf(bin)
+
+        // Windows also searches the working directory for bare commands. Resolve each executable before launch.
+        val workspace = projectDir.toPath().toAbsolutePath().normalize()
+        val realWorkspace = workspace.toRealPath()
+        fun installed(file: File): File? {
+            if (!file.isFile || file.toPath().normalize().startsWith(workspace)) return null
+            val real = file.toPath().toRealPath()
+            return real.takeUnless { it.startsWith(realWorkspace) }?.toFile()
+        }
+        val path = searchPath.split(';')
+            .map { File(it.trim().removeSurrounding("\"")) }.filter(File::isAbsolute)
+        fun find(vararg names: String): File? = path.firstNotNullOfOrNull { dir ->
+            names.firstNotNullOfOrNull { name -> installed(dir.resolve(name)) }
+        }
+
+        val executable = when {
+            explicit.isAbsolute && explicit.name.equals("ocr.cmd", true) -> installed(explicit)
+            explicit.isAbsolute || explicit.parent != null -> null
+            bin.equals("ocr", true) || bin.equals("npm", true) -> find("$bin.exe", "$bin.cmd")
+            bin.endsWith(".exe", true) -> find(bin)
+            else -> find("$bin.exe")
+        } ?: throw NoSuchFileException(bin)
+        if (!executable.extension.equals("cmd", true)) return listOf(executable.path)
+
+        // Invoke npm's JS entry point directly so user settings remain literal arguments.
+        val dir = executable.parentFile
+        val modules = if (dir.name == ".bin") dir.parentFile else dir.resolve("node_modules")
+        val script = modules.resolve(if (bin.equals("npm", true)) "npm/bin/npm-cli.js" else "$NPM_PACKAGE/bin/ocr.js")
+        val launcher = installed(script) ?: throw NoSuchFileException(script.path)
+        val node = installed(dir.resolve("node.exe")) ?: find("node.exe") ?: throw NoSuchFileException("node.exe")
+        return listOf(node.path, launcher.path)
+    }
 
     /** Call after a CLI install or a user shell-config change so the next lookup probes afresh. */
     fun invalidate() {
