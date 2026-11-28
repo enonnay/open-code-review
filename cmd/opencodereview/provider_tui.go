@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -834,7 +835,7 @@ func (m *providerTUIModel) persistCustomModelName(name string) (bool, error) {
 		cp.entry = entry
 		m.customProviders[m.customIdx] = cp
 		if m.configPath != "" {
-			if err := saveConfig(m.configPath, m.existingCfg); err != nil {
+			if err := saveProviderConfig(m.configPath, m.existingCfg); err != nil {
 				if !m.reloadConfigAfterSaveFailure() {
 					m.existingCfg.CustomProviders[cp.name] = prevEntry
 					cp.entry = prevEntry
@@ -862,7 +863,7 @@ func (m *providerTUIModel) persistCustomModelName(name string) (bool, error) {
 		// User-added models live only in existingCfg.Providers; models() merges both
 		// at display time, unlike custom tab where customProviders is the sole list.
 		if m.configPath != "" {
-			if err := saveConfig(m.configPath, m.existingCfg); err != nil {
+			if err := saveProviderConfig(m.configPath, m.existingCfg); err != nil {
 				if !m.reloadConfigAfterSaveFailure() {
 					m.existingCfg.Providers[provider.Name] = prevEntry
 				}
@@ -1286,7 +1287,10 @@ func (m providerTUIModel) applyCreateCustomProvider() (tea.Model, tea.Cmd) {
 	}
 	m.existingCfg.CustomProviders[r.provider] = entry
 
-	if err := saveConfig(m.configPath, m.existingCfg); err != nil {
+	if err := saveProviderConfig(m.configPath, m.existingCfg); err != nil {
+		if !m.reloadConfigAfterSaveFailure() {
+			delete(m.existingCfg.CustomProviders, r.provider)
+		}
 		m.formError = fmt.Sprintf("failed to save: %v", err)
 		return m, nil
 	}
@@ -1425,12 +1429,9 @@ func (m *providerTUIModel) applyEditCustomProviderSave() error {
 	}
 	m.existingCfg.CustomProviders[r.provider] = entry
 
-	if err := saveConfig(m.configPath, m.existingCfg); err != nil {
+	if err := saveProviderConfig(m.configPath, m.existingCfg); err != nil {
 		m.formError = fmt.Sprintf("failed to save: %v", err)
-		if reloaded, reloadErr := loadOrCreateConfig(m.configPath); reloadErr == nil {
-			m.existingCfg = reloaded
-			m.customProviders = collectCustomProviders(reloaded)
-		} else {
+		if !m.reloadConfigAfterSaveFailure() {
 			m.existingCfg.CustomProviders = backupProviders
 			m.existingCfg.Provider = backupActiveProvider
 			m.existingCfg.Model = backupActiveModel
@@ -1571,34 +1572,28 @@ func (m providerTUIModel) updateDeleteConfirm(key string) (tea.Model, tea.Cmd) {
 			m.confirmingDelete = false
 			return m, nil
 		}
-		m.deletedProviders = append(m.deletedProviders, m.deleteTargetName)
-		newList := make([]customProviderListItem, 0, len(m.customProviders)-1)
-		newList = append(newList, m.customProviders[:m.deleteTargetIdx]...)
-		newList = append(newList, m.customProviders[m.deleteTargetIdx+1:]...)
-		m.customProviders = newList
-		if m.customIdx >= len(m.customProviders) && m.customIdx > 0 {
-			m.customIdx = len(m.customProviders) - 1
-		}
 		if m.existingCfg != nil {
-			if m.existingCfg.CustomProviders != nil {
-				delete(m.existingCfg.CustomProviders, m.deleteTargetName)
-			}
-			if m.existingCfg.Provider == m.deleteTargetName {
-				m.existingCfg.Provider = ""
-				m.existingCfg.Model = ""
+			next := *m.existingCfg
+			next.CustomProviders = maps.Clone(next.CustomProviders)
+			delete(next.CustomProviders, m.deleteTargetName)
+			if next.Provider == m.deleteTargetName {
+				next.Provider = ""
+				next.Model = ""
 			}
 			if m.configPath != "" {
-				if err := saveConfig(m.configPath, m.existingCfg); err != nil {
-					if reloaded, reloadErr := loadOrCreateConfig(m.configPath); reloadErr == nil {
-						m.existingCfg = reloaded
-						m.customProviders = collectCustomProviders(reloaded)
-					}
+				if err := saveProviderConfig(m.configPath, &next); err != nil {
+					m.customIdx = m.deleteTargetIdx
+					m.reloadConfigAfterSaveFailure()
 					m.formError = fmt.Sprintf("failed to save: %v", err)
 					m.confirmingDelete = false
 					return m, nil
 				}
 			}
+			*m.existingCfg = next
 		}
+		m.deletedProviders = append(m.deletedProviders, m.deleteTargetName)
+		m.customProviders = slices.Concat(m.customProviders[:m.deleteTargetIdx], m.customProviders[m.deleteTargetIdx+1:])
+		m.customIdx = max(0, min(m.customIdx, len(m.customProviders)-1))
 		m.savedInSession = true
 		m.confirmingDelete = false
 		return m, nil
@@ -1657,7 +1652,7 @@ func (m providerTUIModel) confirmDeleteCustomModel() (tea.Model, tea.Cmd) {
 			m.existingCfg.CustomProviders[cp.name] = cp.entry
 		}
 		if m.configPath != "" {
-			if err := saveConfig(m.configPath, m.existingCfg); err != nil {
+			if err := saveProviderConfig(m.configPath, m.existingCfg); err != nil {
 				if !m.reloadConfigAfterSaveFailure() {
 					cp.entry = prevEntry
 					m.customProviders[m.customIdx] = cp
@@ -1701,7 +1696,7 @@ func (m providerTUIModel) confirmDeleteOfficialModel() (tea.Model, tea.Cmd) {
 	clearCfgActiveModelIfDeleted(m.existingCfg, provider.Name, m.deleteModelName)
 	m.existingCfg.Providers[provider.Name] = entry
 	if m.configPath != "" {
-		if err := saveConfig(m.configPath, m.existingCfg); err != nil {
+		if err := saveProviderConfig(m.configPath, m.existingCfg); err != nil {
 			if !m.reloadConfigAfterSaveFailure() {
 				m.existingCfg.Providers[provider.Name] = prevEntry
 				rollbackCfgActiveModel(m.existingCfg, provider.Name, prevCfgModel)
@@ -1741,8 +1736,19 @@ func (m *providerTUIModel) reloadConfigAfterSaveFailure() bool {
 	if err != nil {
 		return false
 	}
+	selected, hadSelection := m.selectedCustomProvider()
 	m.existingCfg = reloaded
 	m.customProviders = collectCustomProviders(reloaded)
+	m.customIdx = max(0, min(m.customIdx, len(m.customProviders)-1))
+	if hadSelection {
+		if idx := m.findCustomIdx(selected.name); idx >= 0 {
+			m.customIdx = idx
+		} else if m.step == stepModel {
+			m.step = stepProvider
+			m.confirmingDeleteModel = false
+			m.prepareModelSelection("", "")
+		}
+	}
 	return true
 }
 
@@ -2836,9 +2842,8 @@ func (m *modelTUIModel) syncModelsFromConfig() {
 	if !m.isCustomProvider || m.existingCfg == nil || m.providerName == "" {
 		return
 	}
-	if entry, ok := m.existingCfg.CustomProviders[m.providerName]; ok {
-		m.models = append([]string(nil), entry.Models...)
-	}
+	entry := m.existingCfg.CustomProviders[m.providerName]
+	m.models = append([]string(nil), entry.Models...)
 }
 
 func (m *modelTUIModel) refreshModelSelectionAfterAdd(name string) {
@@ -2866,15 +2871,15 @@ func (m *modelTUIModel) persistAddedModelName(name string) error {
 		return fmt.Errorf("config not available")
 	}
 	if m.isCustomProvider {
-		if m.existingCfg.CustomProviders == nil {
-			m.existingCfg.CustomProviders = make(map[string]ProviderEntry)
+		entry, ok := m.existingCfg.CustomProviders[m.providerName]
+		if !ok {
+			return fmt.Errorf("custom provider %q no longer exists", m.providerName)
 		}
-		entry := m.existingCfg.CustomProviders[m.providerName]
 		prevEntry := cloneProviderEntry(entry)
 		entry.Models = ensureModelInList(entry.Models, name)
 		m.existingCfg.CustomProviders[m.providerName] = entry
 		if m.configPath != "" {
-			if err := saveConfig(m.configPath, m.existingCfg); err != nil {
+			if err := saveProviderConfig(m.configPath, m.existingCfg); err != nil {
 				if !m.reloadConfigAfterSaveFailure() {
 					m.existingCfg.CustomProviders[m.providerName] = prevEntry
 					m.models = append([]string(nil), prevEntry.Models...)
@@ -2894,7 +2899,7 @@ func (m *modelTUIModel) persistAddedModelName(name string) error {
 	entry.Models = ensureModelInList(entry.Models, name)
 	m.existingCfg.Providers[m.providerName] = entry
 	if m.configPath != "" {
-		if err := saveConfig(m.configPath, m.existingCfg); err != nil {
+		if err := saveProviderConfig(m.configPath, m.existingCfg); err != nil {
 			if !m.reloadConfigAfterSaveFailure() {
 				m.existingCfg.Providers[m.providerName] = prevEntry
 			}
@@ -3051,7 +3056,7 @@ func (m *modelTUIModel) confirmDeleteCustomProviderModel() (tea.Model, tea.Cmd) 
 	clearCfgActiveModelIfDeleted(m.existingCfg, m.providerName, m.deleteModelName)
 	m.existingCfg.CustomProviders[m.providerName] = entry
 	if m.configPath != "" {
-		if err := saveConfig(m.configPath, m.existingCfg); err != nil {
+		if err := saveProviderConfig(m.configPath, m.existingCfg); err != nil {
 			if !m.reloadConfigAfterSaveFailure() {
 				m.rollbackModelDelete(prevEntry, prevCfgModel)
 			}
@@ -3089,7 +3094,7 @@ func (m *modelTUIModel) confirmDeleteOfficialModel() (tea.Model, tea.Cmd) {
 	clearCfgActiveModelIfDeleted(m.existingCfg, m.providerName, m.deleteModelName)
 	m.existingCfg.Providers[m.providerName] = entry
 	if m.configPath != "" {
-		if err := saveConfig(m.configPath, m.existingCfg); err != nil {
+		if err := saveProviderConfig(m.configPath, m.existingCfg); err != nil {
 			if !m.reloadConfigAfterSaveFailure() {
 				m.rollbackModelDelete(prevEntry, prevCfgModel)
 			}

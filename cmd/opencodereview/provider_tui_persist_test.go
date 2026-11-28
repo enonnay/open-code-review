@@ -4,6 +4,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -15,6 +16,37 @@ import (
 // branches: empty name, nil config, custom-tab success, official-tab success,
 // and both save-failure rollbacks.
 func TestPersistCustomModelName(t *testing.T) {
+	t.Run("conflict keeps model edits attached to their provider", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.json")
+		replace := func(json string) {
+			t.Helper()
+			if err := os.WriteFile(path, []byte(json), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		replace(`{"custom_providers":{"beta":{}}}`)
+		cfg, err := loadOrCreateConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := newProviderTUI(cfg, path)
+		m.activeTab, m.step, m.customModel = tabCustom, stepModel, true
+		replace(`{"custom_providers":{"alpha":{},"beta":{}}}`)
+		if _, err := m.persistCustomModelName("draft"); err == nil {
+			t.Fatal("expected conflict")
+		}
+		if ok, err := m.persistCustomModelName("draft"); !ok || err != nil {
+			t.Fatalf("retry failed: %v", err)
+		}
+		if !llm.ModelListContains(m.existingCfg.CustomProviders["beta"].Models, "draft") || len(m.existingCfg.CustomProviders["alpha"].Models) != 0 {
+			t.Fatal("retry attached the model to a different provider")
+		}
+		replace(`{"custom_providers":{"alpha":{}}}`)
+		if _, err := m.persistCustomModelName("another"); err == nil || m.step != stepProvider || m.customModel {
+			t.Fatal("removing the provider must exit its model editor")
+		}
+	})
+
 	t.Run("empty name errors", func(t *testing.T) {
 		m := newProviderTUI(&Config{}, "")
 		if _, err := m.persistCustomModelName(""); err == nil {
@@ -199,6 +231,37 @@ func TestApplyCreateCustomProvider(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("retry after concurrent config change", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.json")
+		cfg, err := loadOrCreateConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := setup(t, cfg, path)
+		m.cpNameInput.SetValue("mine")
+		m.cpURLInput.SetValue("https://mine.example/v1")
+		const external = `{"language":"concurrent"}`
+		if err := os.WriteFile(path, []byte(external), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, _ := m.applyCreateCustomProvider()
+		m = out.(providerTUIModel)
+		if m.formError == "" || m.savedInSession || m.existingCfg.Language != "concurrent" || m.cpNameInput.Value() != "mine" {
+			t.Fatal("the conflict did not reload the configuration and preserve the draft")
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != external {
+			t.Fatalf("concurrent profile was changed: %q, %v", data, err)
+		}
+		out, _ = m.applyCreateCustomProvider()
+		m = out.(providerTUIModel)
+		if !m.savedInSession || m.existingCfg.CustomProviders["mine"].URL != "https://mine.example/v1" {
+			t.Fatalf("retry did not save the original form: %s", m.formError)
+		}
+		if err := saveProviderConfig(path, m.existingCfg); err != nil {
+			t.Fatalf("wizard did not retain the version it saved: %v", err)
+		}
+	})
 
 	t.Run("nil config guard", func(t *testing.T) {
 		m := setup(t, &Config{}, filepath.Join(t.TempDir(), "c.json"))

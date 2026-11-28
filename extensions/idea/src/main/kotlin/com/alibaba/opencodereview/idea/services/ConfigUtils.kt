@@ -28,9 +28,8 @@ fun isConfigReady(config: OcrConfig?): Boolean {
         // canonically lowercased keys; the preset lookup must therefore use the same normalized key, otherwise
         // a config.provider of "OpenAI" is judged preset yet misses in the lowercase-key map.
         val key = if (preset) config.provider.trim().lowercase(Locale.ROOT) else config.provider
-        val entry =
-            if (preset) config.providers[key] else config.customProviders[key]
-        if (entry == null || entry.model.isBlank()) return false
+        val entry = (if (preset) config.providers[key] else config.customProviders[key]) ?: return false
+        if (entry.model.isBlank() && config.model.isBlank()) return false
         if (preset) return true
         return entry.url.isNotBlank() && entry.protocol.isNotBlank() && entry.apiKey.isNotBlank()
     }

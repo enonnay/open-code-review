@@ -4,6 +4,7 @@
 package com.alibaba.opencodereview.idea.services
 
 import com.intellij.openapi.diagnostic.thisLogger
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -25,6 +26,9 @@ object ShellEnv {
     @Volatile
     private var cachedEnv: Map<String, String>? = null
 
+    /** Read an environment variable without starting a login shell. */
+    internal fun cachedOrInherited(name: String): String? = cachedEnv?.get(name) ?: System.getenv(name)
+
     private val isWindows: Boolean
         get() = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
 
@@ -34,12 +38,12 @@ object ShellEnv {
 
     /** Takes the key=value lines between the two delimiter markers in the login shell's `env` output. */
     fun parseEnvBlock(stdout: String): Map<String, String> {
-        val start = stdout.indexOf(DELIM)
-        val end = stdout.lastIndexOf(DELIM)
+        val lines = stdout.lines()
+        val start = lines.indexOf(DELIM)
+        val end = lines.lastIndexOf(DELIM)
         if (start < 0 || end <= start) return emptyMap()
-        val block = stdout.substring(start + DELIM.length, end)
         val env = LinkedHashMap<String, String>()
-        for (line in block.lineSequence()) {
+        for (line in lines.subList(start + 1, end)) {
             val eq = line.indexOf('=')
             if (eq > 0) env[line.substring(0, eq)] = line.substring(eq + 1)
         }
@@ -55,7 +59,8 @@ object ShellEnv {
             return processEnv
         }
         val resolved = runCatching {
-            val cap = capture(listOf(shell(), "-ilc", "echo $DELIM; env; echo $DELIM")) ?: return@runCatching processEnv
+            val cap = capture(listOf(shell(), "-ilc", "printf '\\n%s\\n' '$DELIM'; env; echo $DELIM"), keepOutputOnTimeout = true)
+                ?: return@runCatching processEnv
             val parsed = parseEnvBlock(cap)
             if (parsed.isEmpty()) processEnv else processEnv + parsed
         }.getOrElse {
@@ -119,25 +124,35 @@ object ShellEnv {
      * Runs a command and collects stdout, force-killing on timeout. stdin is closed immediately so an interactive
      * shell does not wait for input, and stderr is discarded so rc-file output cannot pollute the result.
      */
-    private fun capture(command: List<String>): String? {
+    private fun capture(command: List<String>, keepOutputOnTimeout: Boolean = false): String? {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SHELL_TIMEOUT_MS)
         val process = ProcessBuilder(command)
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()
         runCatching { process.outputStream.close() } // stdin closed so an interactive shell does not wait for input; a throw here does not affect the reads below.
-        val out = StringBuilder()
-        val reader = Thread({
-            runCatching { process.inputStream.bufferedReader().forEachLine { synchronized(out) { out.appendLine(it) } } }
-        }, "ocr-shell-env").apply { isDaemon = true; start() }
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var exited = false
         try {
-            if (!process.waitFor(SHELL_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                process.destroyForcibly()
-                reader.join(1_000) // deliberately not wrapped in runCatching: on InterruptedException the outer catch restores the interrupt flag
-                // Return null on timeout instead of handing back partial stdout -- otherwise it would be cached in
-                // binCache and poison resolution results long-term.
-                return null
+            // Drain while the shell runs, but never wait for EOF: a background child can inherit stdout.
+            while (System.nanoTime() < deadline) {
+                val available = process.inputStream.available()
+                if (available > 0) {
+                    val n = process.inputStream.read(buffer, 0, minOf(available, buffer.size))
+                    if (n > 0) out.write(buffer, 0, n)
+                } else if (exited) {
+                    break
+                } else {
+                    val wait = minOf(deadline - System.nanoTime(), TimeUnit.MILLISECONDS.toNanos(10))
+                    exited = process.waitFor(wait, TimeUnit.NANOSECONDS)
+                }
             }
-            reader.join()
-            return synchronized(out) { out.toString() }
+            if (process.isAlive) {
+                process.destroyForcibly()
+                // The env parser checks both markers. A partial command -v result must never enter binCache.
+                if (!keepOutputOnTimeout) return null
+            }
+            return out.toString(Charsets.UTF_8)
         } catch (_: InterruptedException) {
             // Even when interrupted, clean up the started process so it cannot leak unmanaged; re-assert the interrupt status for callers above.
             process.destroyForcibly()

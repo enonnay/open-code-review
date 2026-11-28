@@ -12,6 +12,7 @@ import com.alibaba.opencodereview.idea.model.LogLevel
 import com.alibaba.opencodereview.idea.model.LogLine
 import com.alibaba.opencodereview.idea.model.currentIdeLocale
 import com.intellij.openapi.diagnostic.thisLogger
+import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.concurrency.AppExecutorUtil
 import java.io.File
 import java.io.IOException
@@ -37,6 +38,13 @@ class CliService(private val cliPath: String = "ocr") {
 
     /** Installation has a separate lifecycle from review and configuration commands. */
     private val installProcess = AtomicReference<Process?>(null)
+
+    // Reviews and configuration edits in this project use the same home after a login-shell refresh.
+    internal val profileHome = lazy {
+        val home = if (SystemInfo.isWindows) System.getenv("USERPROFILE") else ShellEnv.env()["HOME"]
+        check(!home.isNullOrBlank()) { HostStrings.t(currentIdeLocale(), "ext.config.noProfileHome") }
+        home
+    }
 
     @Volatile
     private var envCache: Pair<EnvCheckResult, Long>? = null
@@ -175,6 +183,9 @@ class CliService(private val cliPath: String = "ocr") {
         val process = ProcessBuilder(listOf(ShellEnv.resolveBin(cliPath)) + args)
             .directory(cwd)
             .withShellEnv(*envExtra.toList().toTypedArray())
+            .apply {
+                if (!SystemInfo.isWindows && "HOME" !in envExtra) environment()["HOME"] = profileHome.value
+            }
             .start()
         val stderr = StringBuilder()
         var stderrThread: Thread? = null
@@ -333,7 +344,10 @@ class CliService(private val cliPath: String = "ocr") {
         environment().apply {
             clear()
             putAll(ShellEnv.env())
-            extra.forEach { (key, value) -> put(key, value) }
+            extra.forEach { (key, value) ->
+                if (SystemInfo.isWindows) keys.removeIf { it.equals(key, ignoreCase = true) }
+                put(key, value)
+            }
         }
     }
 }

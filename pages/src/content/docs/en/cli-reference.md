@@ -71,7 +71,7 @@ ocr review --commit HEAD | gh issue comment 123 --body-file -
 | `ocr review` | `ocr r` | Run a code review and emit comments. |
 | `ocr scan` | `ocr s` | Scan complete files without requiring a Git diff. |
 | `ocr rules check <file>` | — | Show which rule applies to a given file path and where it came from. |
-| `ocr config set <key> <value>` | — | Persist a config value to `~/.opencodereview/config.json`. |
+| `ocr config set <key> <value> [key value]...` | — | Save one or more settings to `~/.opencodereview/config.json`. |
 | `ocr config unset custom_providers.<name>` | — | Delete a custom provider (clears active `provider`/`model` if it was active). |
 | `ocr config provider` | — | Interactive provider-setup TUI. |
 | `ocr config model` | — | Interactive model-selection TUI. |
@@ -625,13 +625,15 @@ Persists keys to `~/.opencodereview/config.json` and offers interactive
 setup TUIs. Four subcommands:
 
 ```text
-ocr config set <key> <value>
+ocr config set <key> <value> [key value]...
 ocr config unset <key>                     Clear a saved key
 ocr config provider                        Interactive provider setup
 ocr config model                           Interactive model selection
 ```
 
-- **`set`** — write a single config value non-interactively. `effort`
+- **`set`** — validate the key/value pairs in order and save once if all are valid.
+  If the file has multiple hard links or the filesystem cannot replace it atomically,
+  set one key at a time. `effort`
   accepts `low` / `medium` / `high` and sets the default review effort for
   every run; `--effort` overrides it per invocation.
 - **`unset`** — clear a saved key. `provider`, `max_tokens`, `effort`,

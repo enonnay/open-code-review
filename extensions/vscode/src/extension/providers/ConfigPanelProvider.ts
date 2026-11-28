@@ -28,7 +28,6 @@ export class ConfigPanelProvider implements vscode.Disposable {
     if (this.panel) {
       this.post({ type: 'configPanelFocus', focus: focus ?? null });
       this.panel.reveal(vscode.ViewColumn.One);
-      this.pendingFocus = undefined;
       return;
     }
 
@@ -79,9 +78,14 @@ export class ConfigPanelProvider implements vscode.Disposable {
   private async handleMessage(msg: WebviewToHost): Promise<void> {
     switch (msg.type) {
       case 'readyConfigPanel': {
+        const panel = this.panel;
+        const config = await this.config.readForPanel().catch(error => {
+          if (error instanceof SyntaxError) return null;
+          throw error;
+        });
+        if (this.panel !== panel) break;
         const focus = this.pendingFocus;
         this.pendingFocus = undefined;
-        const config = this.config.read();
         const cached = this.cli.getCachedEnvironment();
         const skipEnvCheck = focus?.step === 2 || isConfigReady(config);
         const locale = resolveLocale(vscode.env.language);
@@ -99,12 +103,10 @@ export class ConfigPanelProvider implements vscode.Disposable {
         this.panel?.dispose();
         break;
       case 'setConfig':
-        await this.config.set(msg.key, msg.value);
-        this.notifyConfig(this.config.read());
+        this.notifyConfig(await this.config.set(msg.key, msg.value));
         break;
       case 'setConfigBatch':
-        await this.config.setMany(msg.entries);
-        this.notifyConfig(this.config.read());
+        this.notifyConfig(await this.config.setMany(msg.entries));
         break;
       case 'testConnection': {
         const r = await this.config.testWithEntries(msg.entries);
@@ -123,8 +125,7 @@ export class ConfigPanelProvider implements vscode.Disposable {
         break;
       }
       case 'activateCustomProvider':
-        await this.config.set('provider', msg.name);
-        this.notifyConfig(this.config.read());
+        this.notifyConfig(await this.config.set('provider', msg.name));
         break;
       case 'checkCli':
       case 'checkEnvironment': {

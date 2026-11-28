@@ -17,49 +17,51 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 
-/**
- * Reads and writes `~/.opencodereview/config.json`. Division of labor:
- * single-key writes go through the CLI (`ocr config set`), which validates and normalizes;
- * only "delete a custom provider" edits the file directly -- the CLI has no matching unset subcommand.
- */
+/** Saves settings through the CLI and deletes custom providers locally. */
 class ConfigService(
     private val cli: CliService,
     /** Working directory for `ocr config set`. That subcommand does not depend on cwd, so any stable value works. */
     private val cwd: File = File(System.getProperty("user.dir")),
 ) {
 
-    private fun configPath(): File =
-        File(File(System.getProperty("user.home"), ".opencodereview"), "config.json")
+    private fun configPath(resolveShell: Boolean = true): File? {
+        val home = when {
+            resolveShell || cli.profileHome.isInitialized() -> cli.profileHome.value
+            SystemInfo.isWindows -> System.getenv("USERPROFILE")
+            else -> ShellEnv.cachedOrInherited("HOME")
+        }
+        return home?.takeIf { it.isNotBlank() }?.let { cwd.resolve(it).resolve(".opencodereview/config.json") }
+    }
 
     /** Reads the file and converts it to the plugin's internal camelCase config; returns null when the file is missing or invalid. */
-    fun read(): OcrConfig? {
-        val path = configPath()
-        if (!path.isFile) return null
+    fun read(): OcrConfig? = read(configPath(resolveShell = false))
+
+    /** Resolves the CLI home on the panel's pooled thread before exposing editable settings. */
+    fun readForPanel(): OcrConfig? = read(configPath())
+
+    private fun read(path: File?): OcrConfig? {
+        if (path == null || !path.isFile) return null
         return runCatching { parseConfig(path.readText()) }.getOrElse {
             thisLogger().warn("[ocr] Failed to parse config, treating as no config: ${path.absolutePath}", it)
             null
         }
     }
 
-    /** Reads the raw snake_case JSON, preserving all unknown fields. Parse failures are logged (same as [read]) and an empty config is returned. */
+    /** Loads the base for a connection-test draft. */
     private fun readRaw(): RawConfig {
-        val path = configPath()
+        val path = configPath() ?: return emptyRawConfig()
         if (!path.isFile) return emptyRawConfig()
         return runCatching { parseRawConfig(path.readText()) }.getOrElse {
-            // Logged to ease troubleshooting; an empty config is returned, and downstream writeRaw/deleteCustomProvider bail
-            // when the bucket is missing, so this broken file is never overwritten.
-            thisLogger().warn("[ocr] Failed to parse raw config (treated as empty; writes will bail): ${path.absolutePath}", it)
+            thisLogger().warn("[ocr] Failed to read config for a connection test: ${path.absolutePath}", it)
             emptyRawConfig()
         }
     }
 
     /** Writes the raw config back. When the whole config is empty, delete the file instead of writing `{}` --
-     *  keeping an empty file would make the CLI believe it "has been configured".
-     *  @Synchronized serializes writes: it avoids tmp-file-name collisions and interleaving between concurrent
-     *  writers (delete provider vs the setMany rollback). */
+     *  keeping an empty file would make the CLI believe it "has been configured". */
     @Synchronized
     private fun writeRaw(raw: RawConfig): OcrConfig? {
-        val path = configPath()
+        val path = configPath() ?: return null
         if (!raw.hasContent()) {
             if (path.exists() && !path.delete()) {
                 thisLogger().warn("[ocr] Failed to delete empty config file: ${path.absolutePath}")
@@ -179,38 +181,23 @@ class ConfigService(
         }
     }
 
-    /** Writes a single config entry and returns the config after the write. [CliService.runRaw] throws [CliException] when the CLI exits non-zero. */
-    @Synchronized
-    fun set(key: String, value: String): OcrConfig? {
-        cli.runRaw(toConfigSetArgs(key, value), cwd, {})
-        return read()
-    }
+    fun set(key: String, value: String): OcrConfig? = setMany(listOf(ConfigEntry(key, value)))
 
-    /**
-     * Writes several config entries in order. Order matters: `provider` must take effect before `model`,
-     * otherwise the model lands at the top level instead of inside the provider entry
-     * (see the model branch of [applyConfigEntries]). On a mid-way failure, roll back to the snapshot taken
-     * before setMany to avoid a half-applied state (e.g. provider changed but api_key not written).
-     */
     @Synchronized
     fun setMany(entries: List<ConfigEntry>): OcrConfig? {
-        val snapshot = readRaw()
-        val applied = mutableListOf<ConfigEntry>()
+        if (entries.isEmpty()) return read()
         try {
-            for (entry in entries) {
-                cli.runRaw(toConfigSetArgs(entry.key, entry.value), cwd, {})
-                applied += entry
+            cli.runRaw(toConfigSetArgs(entries), cwd, {})
+        } catch (e: CliException) {
+            val message = e.message.orEmpty()
+            if (entries.size > 1 && (message.startsWith("\"ocr config set\" requires exactly 2 argument(s)") ||
+                    message.startsWith("accepts 2 arg(s), received "))) {
+                val hint = HostStrings.t(currentIdeLocale(), "ext.config.upgradeCli", "command" to "npm install -g @alibaba-group/open-code-review")
+                throw IllegalStateException(hint, e)
             }
-            return read()
-        } catch (e: Exception) {
-            // applied holds only the entries that succeeded; the failed one is the next entry, entries[applied.size].
-            // Logging that entry's key is what makes the message accurate.
-            thisLogger().warn("[ocr] setMany failed at '${entries.getOrNull(applied.size)?.key ?: "?"}', rolling back", e)
-            // Roll back only when the snapshot has content: with an empty snapshot (original config missing/corrupt),
-            // writeRaw would delete the file and lose user data instead.
-            if (snapshot.hasContent()) writeRaw(snapshot)
             throw e
         }
+        return read(configPath())
     }
 
     /** Windows has no POSIX permission view, so it is skipped silently; a failure only leaves permissions looser and must not fail the config write. */

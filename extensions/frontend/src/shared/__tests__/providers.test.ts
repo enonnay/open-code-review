@@ -3,7 +3,7 @@
 
 import { PROVIDER_PRESETS as generatedPresets } from '../providers.generated';
 import { isPresetProvider, lookupPreset, mergeModelLists, PROVIDER_PRESETS, usesAmbientAuth } from '../providers';
-import { buildOfficialSaveEntries, detectInitialTab, isConfigReady, isValidProviderName } from '../configUtils';
+import { buildCustomUpdateSaveEntries, buildOfficialSaveEntries, detectInitialTab, isConfigReady, isValidProviderName } from '../configUtils';
 import { OcrConfig } from '../types';
 
 describe('generated provider presets', () => {
@@ -41,8 +41,8 @@ describe('generated provider presets', () => {
     const model = preset?.models[0] ?? '';
     const config: OcrConfig = {
       provider: name,
-      model: '',
-      providers: { [name]: { model } },
+      model,
+      providers: { [name]: { apiKey: 'saved' } },
       customProviders: {},
       llm: { url: '', authToken: '', model: '', useAnthropic: false },
       language: 'English',
@@ -53,6 +53,15 @@ describe('generated provider presets', () => {
       { key: 'provider', value: name },
       { key: `providers.${name}.model`, value: model },
     ]);
+    expect(buildOfficialSaveEntries(name, 'edited', 'saved', true, config)).toEqual([
+      { key: `providers.${name}.model`, value: 'edited' },
+    ]);
+    expect(buildOfficialSaveEntries(name, model + ' ', 'updated', true, config)).toEqual([
+      { key: `providers.${name}.api_key`, value: 'updated' },
+    ]);
+    const missingEntry = { ...config, providers: {} };
+    expect(isConfigReady(missingEntry)).toBe(false);
+    expect(buildOfficialSaveEntries(name, model, '', false, missingEntry)).toEqual([{ key: 'provider', value: name }]);
   });
 
   it('preserves the Bedrock authentication and Responses protocol metadata', () => {
@@ -61,6 +70,25 @@ describe('generated provider presets', () => {
     });
     expect(lookupPreset('openai-responses')?.protocol).toBe('openai-responses');
     expect(lookupPreset('anthropic')?.authHeader).toBe('x-api-key');
+  });
+
+  it('tests the complete dotted provider form and saves only its edited model', () => {
+    const entry = { model: 'gpt-x ', protocol: ' openai ', url: 'https://example.com' };
+    const name = 'team.local';
+    const config: OcrConfig = {
+      provider: name, providers: {}, customProviders: { [name]: entry },
+      llm: { url: '', model: '', authToken: '', useAnthropic: false }, language: 'English',
+    };
+    const form = { ...entry, name, model: 'gpt-x', models: '', apiKey: '', apiKeyChanged: false, authHeader: '' };
+    expect(buildCustomUpdateSaveEntries(form)).toEqual([
+      { key: 'custom_providers.team.local.protocol', value: ' openai ' },
+      { key: 'custom_providers.team.local.url', value: entry.url },
+      { key: 'custom_providers.team.local.model', value: 'gpt-x' },
+      { key: 'provider', value: name },
+    ]);
+    expect(buildCustomUpdateSaveEntries(form, config)).toEqual([
+      { key: 'custom_providers.team.local.model', value: 'gpt-x' },
+    ]);
   });
 
   it('derives ambient authentication from the effective protocol', () => {

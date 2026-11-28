@@ -69,7 +69,7 @@ ocr review --commit HEAD | gh issue comment 123 --body-file -
 | `ocr review` | `ocr r` | 运行代码评审并输出评论。 |
 | `ocr scan` | `ocr s` | 无需 Git diff，扫描完整文件。 |
 | `ocr rules check <file>` | — | 显示某文件路径适用哪条规则及其来源。 |
-| `ocr config set <key> <value>` | — | 将一个配置值持久化到 `~/.opencodereview/config.json`。 |
+| `ocr config set <key> <value> [key value]...` | — | 将一个或多个配置值保存到 `~/.opencodereview/config.json`。 |
 | `ocr config unset <key>` | — | 清除一个已保存的配置值（`provider`、`max_tokens`、`effort`、`custom_providers.<name>`、`mcp_servers.<name>`）。 |
 | `ocr config provider` | — | 交互式 provider 配置 TUI。 |
 | `ocr config model` | — | 交互式 model 选择 TUI。 |
@@ -561,14 +561,14 @@ Rule:
 子命令：
 
 ```text
-ocr config set <key> <value>
+ocr config set <key> <value> [key value]...
 ocr config unset <key>                     Clear a saved config value
 ocr config provider                        Interactive provider setup
 ocr config model                           Interactive model selection
 ```
 
-- **`set`**——非交互式写入单个配置值（如
-  `ocr config set effort high`）。
+- **`set`**——按顺序验证键值对，全部有效后一次写入。如果配置文件有多个硬链接，
+  或文件系统不支持原子替换，请每次只设置一个键（如 `ocr config set effort high`）。
 - **`unset`**——清除一个已保存的配置值。支持 `provider`、`max_tokens`、
   `effort`、`custom_providers.<name>` 和 `mcp_servers.<name>`。删除当前启用的
   自定义 provider 时，`provider` 和 `model` 一并被清空（运行

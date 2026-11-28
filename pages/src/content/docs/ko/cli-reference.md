@@ -70,7 +70,7 @@ ocr review --commit HEAD | gh issue comment 123 --body-file -
 | `ocr review` | `ocr r` | 코드 리뷰를 실행하고 코멘트를 출력합니다. |
 | `ocr scan` | `ocr s` | Git diff 없이 파일 전체를 스캔합니다. |
 | `ocr rules check <file>` | — | 주어진 파일 경로에 어떤 규칙이 적용되는지, 그 규칙이 어디서 왔는지 보여줍니다. |
-| `ocr config set <key> <value>` | — | 설정값을 `~/.opencodereview/config.json`에 저장합니다. |
+| `ocr config set <key> <value> [key value]...` | — | 하나 이상의 설정값을 `~/.opencodereview/config.json`에 저장합니다. |
 | `ocr config unset custom_providers.<name>` | — | 커스텀 프로바이더를 삭제합니다(활성 상태였다면 `provider`/`model`도 함께 지웁니다). |
 | `ocr config provider` | — | 대화형 프로바이더 설정 TUI입니다. |
 | `ocr config model` | — | 대화형 모델 선택 TUI입니다. |
@@ -587,13 +587,15 @@ Rule:
 명령은 네 가지입니다:
 
 ```text
-ocr config set <key> <value>
+ocr config set <key> <value> [key value]...
 ocr config unset <key>                     Clear a saved key
 ocr config provider                        Interactive provider setup
 ocr config model                           Interactive model selection
 ```
 
-- **`set`** — 설정값 하나를 대화 없이 기록합니다. `effort`는 `low` / `medium` /
+- **`set`** — 키와 값의 쌍을 순서대로 검증하고 모두 유효하면 한 번에 저장합니다.
+  설정 파일에 하드 링크가 여러 개 있거나 파일시스템이 원자적 교체를 지원하지 않으면
+  키를 하나씩 설정하세요. `effort`는 `low` / `medium` /
   `high`를 받아 모든 실행의 기본 리뷰 강도를 정하며, `--effort`가 실행 단위로 이를
   덮어씁니다.
 - **`unset`** — 저장된 키를 지웁니다. `provider`, `max_tokens`, `effort`,

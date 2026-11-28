@@ -70,7 +70,7 @@ ocr review --commit HEAD | gh issue comment 123 --body-file -
 |---|---|---|
 | `ocr review` | `ocr r` | Запускает код-ревью и выводит комментарии. |
 | `ocr rules check <file>` | — | Показывает, какое правило применяется к указанному пути файла и откуда оно получено. |
-| `ocr config set <key> <value>` | — | Сохраняет значение конфигурации в `~/.opencodereview/config.json`. |
+| `ocr config set <key> <value> [key value]...` | — | Сохраняет одно или несколько значений конфигурации в `~/.opencodereview/config.json`. |
 | `ocr config unset <key>` | — | Сбрасывает сохранённое значение конфигурации (`provider`, `max_tokens`, `effort`, `custom_providers.<name>`, `mcp_servers.<name>`). |
 | `ocr config provider` | — | Интерактивный TUI для настройки провайдера. |
 | `ocr config model` | — | Интерактивный TUI для выбора модели. |
@@ -593,13 +593,15 @@ Rule:
 интерактивные TUI для настройки. Доступны четыре подкоманды:
 
 ```text
-ocr config set <key> <value>
+ocr config set <key> <value> [key value]...
 ocr config unset <key>                     Clear a saved config value
 ocr config provider                        Interactive provider setup
 ocr config model                           Interactive model selection
 ```
 
-- **`set`** — записывает одно значение конфигурации неинтерактивно
+- **`set`** — проверяет пары ключей и значений по порядку и сохраняет их за одну
+  операцию, если все пары допустимы. Если у файла несколько жёстких ссылок или
+  файловая система не поддерживает атомарную замену, задавайте по одному ключу
   (например, `ocr config set effort high`).
 - **`unset`** — сбрасывает сохранённое значение конфигурации. Поддерживаются
   `provider`, `max_tokens`, `effort`, `custom_providers.<name>` и

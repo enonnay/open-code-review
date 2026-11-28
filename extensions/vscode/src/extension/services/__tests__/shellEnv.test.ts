@@ -23,6 +23,7 @@ describe('parseEnvBlock', () => {
 
   it('returns an empty object when delimiter markers are missing', () => {
     expect(parseEnvBlock('PATH=/usr/bin')).toEqual({});
+    expect(parseEnvBlock(`${DELIM}\nHOME=/partial\nVALUE=${DELIM}\n`)).toEqual({});
   });
 });
 

@@ -29,6 +29,8 @@ An IntelliJ IDEA plugin built on the [`open-code-review`](https://www.npmjs.com/
    npm i -g @alibaba-group/open-code-review
    ```
 
+   Older CLI versions can save one changed setting. To save several changes together, update the CLI with the command above. The CLI validates every change before saving them together. Save one setting at a time if the file has multiple hard links or the filesystem cannot update it atomically. On Windows, batch saves require a volume that supports NTFS transactions.
+
 2. Configure a working LLM (endpoint, API key, model). Configure it via the CLI directly, or in the plugin's config panel:
 
    ```bash

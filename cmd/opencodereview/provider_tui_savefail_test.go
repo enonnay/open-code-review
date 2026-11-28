@@ -32,8 +32,7 @@ func unwritableConfigPath(t *testing.T) string {
 }
 
 // TestUpdateDeleteConfirm_SaveFailure drives the provider-delete confirm handler
-// down its save-failure branch: the in-memory delete happens, saveConfig fails,
-// and the handler surfaces a formError without marking savedInSession.
+// down its save-failure branch. A failed reload must leave the original draft intact.
 func TestUpdateDeleteConfirm_SaveFailure(t *testing.T) {
 	cfg := &Config{
 		Provider: "cp",
@@ -56,6 +55,9 @@ func TestUpdateDeleteConfirm_SaveFailure(t *testing.T) {
 	}
 	if got.savedInSession {
 		t.Error("savedInSession should be false after save failure")
+	}
+	if got.existingCfg.Provider != "cp" || got.existingCfg.Model != "m1" || got.existingCfg.CustomProviders["cp"].URL != "https://x.example" {
+		t.Error("failed save and reload must preserve the active provider, model and provider entry")
 	}
 	if got.confirmingDelete {
 		t.Error("confirmingDelete should be cleared after handling")

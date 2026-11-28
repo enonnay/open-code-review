@@ -26,7 +26,7 @@ func TestArgCountErrors_AreActionable(t *testing.T) {
 			name: "config set with no args",
 			args: []string{"config", "set"},
 			want: []string{
-				`"ocr config set" requires exactly 2 argument(s) (<key> <value>)`,
+				`"ocr config set" requires one or more key/value pairs (<key> <value>)`,
 				"Usage:\n  ocr config set <key> <value>",
 				"Example:",
 				"ocr config set provider anthropic",
@@ -37,17 +37,15 @@ func TestArgCountErrors_AreActionable(t *testing.T) {
 			name: "config set missing value",
 			args: []string{"config", "set", "provider"},
 			want: []string{
-				`requires exactly 2 argument(s) (<key> <value>)`,
+				`requires one or more key/value pairs (<key> <value>)`,
 				"Usage:\n  ocr config set <key> <value>",
 			},
 		},
 		{
-			// Too many arguments reports the same expectation as too few: the
-			// requirement and how to write it, without echoing the count back.
-			name: "config set with too many args",
+			name: "config set with an unpaired trailing key",
 			args: []string{"config", "set", "provider", "anthropic", "extra"},
 			want: []string{
-				`requires exactly 2 argument(s) (<key> <value>)`,
+				`requires one or more key/value pairs (<key> <value>)`,
 				"Usage:\n  ocr config set <key> <value>",
 			},
 		},

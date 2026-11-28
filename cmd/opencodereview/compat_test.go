@@ -13,6 +13,10 @@ func executeReview(opts reviewOptions) error {
 	return executeReviewContext(context.Background(), opts)
 }
 
+func runConfigSet(args ...string) error {
+	return setConfigFields(context.Background(), args)
+}
+
 // parseReviewFlags provides test compatibility: parses args through a fresh
 // cobra command instance and returns the resulting reviewOptions.
 func parseReviewFlags(args []string) (reviewOptions, error) {
@@ -138,20 +142,24 @@ func runSession(args []string) error {
 	return cmd.Execute()
 }
 
+func runConfigUnset(key string) error {
+	return unsetConfigField(context.Background(), key)
+}
+
 // runConfig provides test compatibility: dispatches config subcommands through a
 // fresh cobra command tree that mirrors the production config command, so the
 // test compat layer cannot drift from production routing.
 func runConfig(args []string) error {
 	cmd := &cobra.Command{Use: "config", SilenceUsage: true, SilenceErrors: true}
 	setCmd := &cobra.Command{
-		Use: "set", Args: cobra.ExactArgs(2),
+		Use: configSetCmd.Use, Args: configSetCmd.Args,
 		SilenceUsage: true, SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, a []string) error { return runConfigSet(a[0], a[1]) },
+		RunE: configSetCmd.RunE,
 	}
 	unsetCmd := &cobra.Command{
-		Use: "unset", Args: cobra.ExactArgs(1),
+		Use: configUnsetCmd.Use, Args: configUnsetCmd.Args,
 		SilenceUsage: true, SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, a []string) error { return runConfigUnset(a[0]) },
+		RunE: configUnsetCmd.RunE,
 	}
 	providerCmd := &cobra.Command{
 		Use: "provider", Args: cobra.NoArgs,

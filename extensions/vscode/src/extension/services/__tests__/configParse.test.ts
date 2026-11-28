@@ -2,7 +2,7 @@
 // Copyright 2026 alibaba/open-code-review Contributors
 
 // src/extension/services/__tests__/configParse.test.ts
-import { parseConfig, toConfigSetArgs } from '../configParse';
+import { parseConfig } from '../configParse';
 
 describe('parseConfig', () => {
   it('converts a complete config to camelCase', () => {
@@ -48,12 +48,5 @@ describe('parseConfig', () => {
     const cfg = parseConfig(JSON.stringify({ providers: ['bad'], custom_providers: [] }));
     expect(cfg?.providers).toEqual({});
     expect(cfg?.customProviders).toEqual({});
-  });
-});
-
-describe('toConfigSetArgs', () => {
-  it('builds config set arguments', () => {
-    expect(toConfigSetArgs('llm.model', 'opus')).toEqual(['config', 'set', 'llm.model', 'opus']);
-    expect(toConfigSetArgs('providers.anthropic.api_key', 'sk')).toEqual(['config', 'set', 'providers.anthropic.api_key', 'sk']);
   });
 });

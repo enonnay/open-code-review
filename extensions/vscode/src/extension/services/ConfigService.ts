@@ -2,28 +2,52 @@
 // Copyright 2026 alibaba/open-code-review Contributors
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'fs';
-import { homedir, tmpdir } from 'os';
+import { tmpdir } from 'os';
 import { dirname, join } from 'path';
+import * as vscode from 'vscode';
 import { ConfigEntry } from '@shared/configUtils';
+import { resolveLocale, t } from '@shared/i18n';
 import { OcrConfig } from '@shared/types';
 import { CliService } from './CliService';
+import { cachedShellEnv, getShellEnv, loadShellEnv } from './shellEnv';
 import { applyConfigEntries, RawConfig } from './configDraft';
-import { parseConfig, toConfigSetArgs } from './configParse';
+import { parseConfig } from './configParse';
 
 export class ConfigService {
   constructor(private cli: CliService) {}
 
-  private configPath(): string {
-    return join(homedir(), '.opencodereview', 'config.json');
+  private configPath(env: NodeJS.ProcessEnv = getShellEnv()): string {
+    const home = process.platform === 'win32' ? env.USERPROFILE : env.HOME;
+    if (!home) throw new Error(t(resolveLocale(vscode.env.language), 'ext.config.noProfileHome'));
+    return join(home, '.opencodereview', 'config.json');
+  }
+
+  async readForPanel(): Promise<OcrConfig | null> {
+    return this.readFile(this.configPath(await loadShellEnv()));
   }
 
   read(): OcrConfig | null {
-    const p = this.configPath();
-    if (!existsSync(p)) return null;
+    const env = cachedShellEnv();
+    if (!(process.platform === 'win32' ? env.USERPROFILE : env.HOME)) return null;
     try {
-      return parseConfig(readFileSync(p, 'utf8'));
+      return this.readFile(this.configPath(env));
     } catch {
       return null;
+    }
+  }
+
+  private readFile(p: string): OcrConfig | null {
+    const text = this.readText(p);
+    if (text === null) return null;
+    return parseConfig(text.trim() ? text : '{}');
+  }
+
+  private readText(path: string): string | null {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw e;
     }
   }
 
@@ -86,13 +110,21 @@ export class ConfigService {
   }
 
   async set(key: string, value: string): Promise<OcrConfig | null> {
-    await this.cli.runRaw(toConfigSetArgs(key, value), process.cwd(), () => {});
-    return this.read();
+    return this.setMany([{ key, value }]);
   }
 
-  async setMany(entries: { key: string; value: string }[]): Promise<OcrConfig | null> {
-    for (const entry of entries) {
-      await this.cli.runRaw(toConfigSetArgs(entry.key, entry.value), process.cwd(), () => {});
+  async setMany(entries: ConfigEntry[]): Promise<OcrConfig | null> {
+    if (!entries.length) return this.read();
+    const args = ['config', 'set', '--', ...entries.flatMap(({ key, value }) => [key, value])];
+    try {
+      await this.cli.runRaw(args, process.cwd(), () => {});
+    } catch (error) {
+      const oldArity = /^(?:"ocr config set" requires exactly 2 argument\(s\)(?: \(<key> <value>\))?|accepts 2 arg\(s\), received \d+)$/;
+      if (entries.length > 1 && error instanceof Error && oldArity.test(error.message)) {
+        throw new Error(t(resolveLocale(vscode.env.language), 'ext.config.upgradeCli')
+          .replace('{command}', 'npm install -g @alibaba-group/open-code-review'));
+      }
+      throw error;
     }
     return this.read();
   }

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 alibaba/open-code-review Contributors
 
-import { spawnSync } from 'child_process';
+import { execFile, spawnSync } from 'child_process';
 
 const DELIM = '_OCR_ENV_DELIM_';
 
 /** Parse key=value pairs between the delimiter markers in login shell `env` output. */
 export function parseEnvBlock(stdout: string): Record<string, string> {
-  const start = stdout.indexOf(DELIM);
-  const end = stdout.lastIndexOf(DELIM);
+  const lines = stdout.split(/\r?\n/);
+  const start = lines.indexOf(DELIM);
+  const end = lines.lastIndexOf(DELIM);
   if (start === -1 || end === -1 || end <= start) return {};
-  const block = stdout.slice(start + DELIM.length, end);
   const env: Record<string, string> = {};
-  for (const line of block.split('\n')) {
+  for (const line of lines.slice(start + 1, end)) {
     const eq = line.indexOf('=');
     if (eq > 0) env[line.slice(0, eq)] = line.slice(eq + 1);
   }
@@ -20,6 +20,37 @@ export function parseEnvBlock(stdout: string): Record<string, string> {
 }
 
 let cached: NodeJS.ProcessEnv | null = null;
+let pending: Promise<NodeJS.ProcessEnv> | undefined;
+const envArgs = ['-ilc', `printf '\\n%s\\n' ${DELIM}; env; echo ${DELIM}`];
+
+function cacheShellEnv(stdout: string): NodeJS.ProcessEnv {
+  const parsed = parseEnvBlock(stdout);
+  return cached ??= { ...process.env, ...parsed };
+}
+
+/** Resolves the editable profile without blocking the extension host during shell startup. */
+export function loadShellEnv(): Promise<NodeJS.ProcessEnv> {
+  if (cached || process.platform === 'win32' || process.env.OCR_SKIP_SHELL_RESOLVE) return Promise.resolve(getShellEnv());
+  return pending ??= new Promise(resolve => {
+    let captured = '';
+    const child = execFile(process.env.SHELL || '/bin/zsh', envArgs, { encoding: 'utf8' }, (_error, stdout) => {
+      clearTimeout(deadline);
+      resolve(cacheShellEnv(stdout ?? ''));
+    });
+    const deadline = setTimeout(() => {
+      child.kill('SIGKILL');
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      resolve(cacheShellEnv(captured));
+    }, 5000);
+    child.stdout?.setEncoding('utf8').on('data', chunk => { captured += chunk; });
+    child.stdin?.end();
+  });
+}
+
+export function cachedShellEnv(): NodeJS.ProcessEnv {
+  return cached ?? process.env;
+}
 
 /**
  * VS Code launched from the GUI inherits a minimal PATH without nvm, Homebrew, or global npm binaries.
@@ -34,12 +65,11 @@ export function getShellEnv(): NodeJS.ProcessEnv {
   }
   try {
     const shell = process.env.SHELL || '/bin/zsh';
-    const res = spawnSync(shell, ['-ilc', `echo ${DELIM}; env; echo ${DELIM}`], {
+    const res = spawnSync(shell, envArgs, {
       encoding: 'utf8',
       timeout: 5000,
     });
-    const parsed = parseEnvBlock(res.stdout || '');
-    cached = Object.keys(parsed).length ? { ...process.env, ...parsed } : process.env;
+    return cacheShellEnv(res.stdout || '');
   } catch {
     cached = process.env;
   }

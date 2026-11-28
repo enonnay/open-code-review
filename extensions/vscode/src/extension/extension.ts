@@ -17,7 +17,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const extensionUri = context.extensionUri;
   const output = vscode.window.createOutputChannel('Open Code Review');
   const cli = new CliService('ocr');
-  const config = new ConfigService(cli);
+  // Configuration commands can run while the sidebar owns a cancellable review.
+  const config = new ConfigService(new CliService());
   const git = new GitService(output);
   const comments = new CommentProvider(extensionUri, git);
 

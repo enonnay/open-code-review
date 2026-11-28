@@ -49,6 +49,7 @@ class ShellEnvTest {
     fun `missing delimiter markers return an empty map`() {
         assertTrue(ShellEnv.parseEnvBlock("PATH=/usr/bin").isEmpty())
         assertTrue(ShellEnv.parseEnvBlock("$delim\nPATH=/usr/bin").isEmpty())
+        assertTrue(ShellEnv.parseEnvBlock("$delim\nHOME=/partial\nBANNER=$delim").isEmpty())
         assertTrue(ShellEnv.parseEnvBlock("").isEmpty())
     }
 

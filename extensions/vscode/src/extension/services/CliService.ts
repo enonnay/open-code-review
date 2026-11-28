@@ -6,7 +6,7 @@ import * as vscode from 'vscode';
 import { spawn } from 'child_process';
 import { CliResult, CliRunOptions, EnvCheckResult, LogLine } from '@shared/types';
 import { buildReviewArgs, extractCliError, parseCliResult, parseLogLine } from './cliParse';
-import { getShellEnv, resolveBin } from './shellEnv';
+import { getShellEnv, loadShellEnv, resolveBin } from './shellEnv';
 
 class CliExitError extends Error {
   constructor(readonly code: number | null, readonly stdout: string, message: string) {
@@ -63,6 +63,7 @@ export class CliService {
       const cached = this.getCachedEnvironment();
       if (cached) return cached;
     }
+    await loadShellEnv();
     const node = await this.probeCommand('node');
     const npm = node.ok ? await this.probeCommand('npm') : { ok: false };
     const ocr = node.ok && npm.ok

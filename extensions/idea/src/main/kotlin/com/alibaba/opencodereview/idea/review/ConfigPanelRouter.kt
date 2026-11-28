@@ -75,15 +75,9 @@ class ConfigPanelRouter(
         when (msg) {
             WebviewToHost.ReadyConfigPanel -> sendInit()
 
-            is WebviewToHost.SetConfig -> {
-                config.set(msg.key, msg.value)
-                notifyConfig(config.read())
-            }
+            is WebviewToHost.SetConfig -> notifyConfig(config.set(msg.key, msg.value))
 
-            is WebviewToHost.SetConfigBatch -> {
-                config.setMany(msg.entries)
-                notifyConfig(config.read())
-            }
+            is WebviewToHost.SetConfigBatch -> notifyConfig(config.setMany(msg.entries))
 
             is WebviewToHost.TestConnection -> {
                 val (ok, message) = config.testWithEntries(msg.entries)
@@ -96,10 +90,7 @@ class ConfigPanelRouter(
                 notifyConfig(config.deleteCustomProvider(msg.name))
             }
 
-            is WebviewToHost.ActivateCustomProvider -> {
-                config.set("provider", msg.name)
-                notifyConfig(config.read())
-            }
+            is WebviewToHost.ActivateCustomProvider -> notifyConfig(config.set("provider", msg.name))
 
             // checkCli and checkEnvironment share a branch: both force a fresh probe.
             WebviewToHost.CheckCli, WebviewToHost.CheckEnvironment ->
@@ -138,7 +129,7 @@ class ConfigPanelRouter(
      */
     private fun sendInit() {
         val focus = takePendingFocus()
-        val current = config.read()
+        val current = config.readForPanel()
         post(
             ConfigPanelHostToWebview.Init(
                 config = current,

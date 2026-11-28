@@ -1148,6 +1148,28 @@ func nKey() tea.KeyPressMsg {
 }
 
 func TestProviderTUI_DeleteCustomProvider(t *testing.T) {
+	t.Run("conflict preserves the attempted deletion", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.json")
+		cfg := &Config{CustomProviders: map[string]ProviderEntry{"alpha": {}, "beta": {}}}
+		if err := saveProviderConfig(path, cfg); err != nil {
+			t.Fatal(err)
+		}
+		m := newProviderTUI(cfg, path)
+		m.activeTab = tabCustom
+		prompt, _ := m.Update(dKey())
+		external := *cfg
+		external.Language = "changed elsewhere"
+		if err := saveConfig(path, &external); err != nil {
+			t.Fatal(err)
+		}
+		updated, _ := prompt.(providerTUIModel).updateDeleteConfirm("y")
+		m = updated.(providerTUIModel)
+		selected, ok := m.selectedCustomProvider()
+		if !ok || selected.name != "alpha" || m.formError == "" || len(m.deletedProviders) != 0 {
+			t.Fatal("failed deletion must keep alpha selected and leave it pending")
+		}
+	})
+
 	cfg := &Config{
 		Provider: "anthropic",
 		CustomProviders: map[string]ProviderEntry{

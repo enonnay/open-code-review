@@ -4,8 +4,11 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -44,9 +47,9 @@ Examples:
 }
 
 var configSetCmd = &cobra.Command{
-	Use:   "set <key> <value>",
-	Short: "Set a configuration value",
-	Long: "Set a configuration value.\n\n" +
+	Use:   "set <key> <value> [key value]...",
+	Short: "Set one or more configuration values",
+	Long: "Apply key/value pairs in order and save once after all pairs are valid.\n\n" +
 		"Supported keys: " + strings.Join(supportedConfigKeys, ", ") + "\n" +
 		"Provider fields: api_key, api_key_cmd, url, protocol, model, models, auth_header, timeout_sec, extra_body, extra_headers, retry_codes, aws_region, aws_profile\n" +
 		"Protocol values: anthropic, anthropic-bedrock, openai, openai-responses\n" +
@@ -54,10 +57,15 @@ var configSetCmd = &cobra.Command{
 		"For MCP servers, args, env and tools use JSON arrays; headers use JSON objects.",
 	Example: "  ocr config set llm.model claude-opus-4-6\n" +
 		"  ocr config set llm.url https://api.anthropic.com/v1/messages\n" +
-		"  ocr config set provider anthropic",
-	Args: exactArgs(2),
+		"  ocr config set provider anthropic model claude-opus-4-6",
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 || len(args)%2 != 0 {
+			return argCountError(cmd, "requires one or more key/value pairs")
+		}
+		return nil
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runConfigSet(args[0], args[1])
+		return setConfigFields(cmd.Context(), args)
 	},
 }
 
@@ -68,7 +76,7 @@ var configUnsetCmd = &cobra.Command{
 	Example: "  ocr config unset provider\n  ocr config unset max_tokens\n  ocr config unset effort\n  ocr config unset custom_providers.my-provider\n  ocr config unset mcp_servers.github",
 	Args:    exactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runConfigUnset(args[0])
+		return unsetConfigField(cmd.Context(), args[0])
 	},
 }
 
@@ -106,32 +114,40 @@ func defaultConfigPath() (string, error) {
 	return filepath.Join(home, ".opencodereview", "config.json"), nil
 }
 
-func runConfigSet(key, value string) error {
+func setConfigFields(ctx context.Context, args []string) error {
 	configPath, err := defaultConfigPath()
 	if err != nil {
 		return err
 	}
 
-	cfg, err := loadOrCreateConfig(configPath)
+	var cfg *Config
+	warnings := make([]strings.Builder, len(args)/2)
+	err = editConfigSet(ctx, configPath, len(args) > 2, func(current *Config) error {
+		cfg = current
+		for i := range warnings {
+			warnings[i].Reset()
+			key, value := args[2*i], args[2*i+1]
+			if err := setConfigValue(cfg, key, value, &warnings[i]); err != nil {
+				if len(args) == 2 {
+					return err
+				}
+				return fmt.Errorf("config pair %d (%s): %w", i+1, key, err)
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
-
-	if err := setConfigValue(cfg, key, value); err != nil {
 		return err
 	}
 
-	if err := saveConfig(configPath, cfg); err != nil {
-		return err
-	}
-
-	displayValue := value
-	if shouldMaskConfigValue(key) {
-		displayValue = maskKey(value)
-	}
-	fmt.Printf("Set %s = %s\n", key, displayValue)
-	if warning := legacyLLMShadowWarning(cfg.Provider, key); warning != "" {
-		fmt.Fprint(os.Stderr, warning)
+	for i := range warnings {
+		key, value := args[2*i], args[2*i+1]
+		fmt.Fprint(os.Stderr, warnings[i].String())
+		if shouldMaskConfigValue(key) {
+			value = maskKey(value)
+		}
+		fmt.Printf("Set %s = %s\n", key, value)
+		fmt.Fprint(os.Stderr, legacyLLMShadowWarning(cfg.Provider, key))
 	}
 	return nil
 }
@@ -145,35 +161,29 @@ func shouldMaskConfigValue(key string) bool {
 	return strings.HasSuffix(normalizedKey, "apikey") || strings.HasSuffix(normalizedKey, "authtoken")
 }
 
-func runConfigUnset(key string) error {
+func unsetConfigField(ctx context.Context, key string) error {
 	configPath, err := defaultConfigPath()
 	if err != nil {
 		return err
 	}
 
-	if key == "provider" {
-		return unsetActiveProvider(configPath)
-	}
-	if key == "max_tokens" {
-		return unsetMaxTokens(configPath)
-	}
-	if key == "effort" {
-		return unsetEffort(configPath)
-	}
-
 	parts := strings.SplitN(key, ".", 2)
-	if len(parts) != 2 || parts[1] == "" {
-		return fmt.Errorf("unset supports provider, max_tokens, effort, custom_providers.<name>, and mcp_servers.<name>")
-	}
-
-	switch parts[0] {
-	case "custom_providers":
-		return unsetCustomProvider(configPath, parts[1])
-	case "mcp_servers":
-		return unsetMCPServer(configPath, parts[1])
+	var unset func(string) error
+	switch {
+	case len(parts) == 2 && parts[0] == "custom_providers" && parts[1] != "":
+		unset = func(path string) error { return unsetCustomProvider(path, parts[1]) }
+	case key == "provider":
+		unset = unsetActiveProvider
+	case key == "max_tokens":
+		unset = unsetMaxTokens
+	case key == "effort":
+		unset = unsetEffort
+	case len(parts) == 2 && parts[0] == "mcp_servers" && parts[1] != "":
+		unset = func(path string) error { return unsetMCPServer(path, parts[1]) }
 	default:
 		return fmt.Errorf("unset supports provider, max_tokens, effort, custom_providers.<name>, and mcp_servers.<name>")
 	}
+	return withConfigLock(ctx, configPath, func() error { return unset(configPath) }, unset)
 }
 
 func unsetMaxTokens(configPath string) error {
@@ -366,6 +376,7 @@ type Config struct {
 	Telemetry       *TelemetryConfig           `json:"telemetry,omitempty"`
 	MCPServers      map[string]MCPServerConfig `json:"mcp_servers,omitempty"`
 
+	loadedVersion     [sha256.Size]byte // Digest of the persisted wizard input, including unrecognized fields.
 	unknownJSONFields map[string]json.RawMessage
 }
 
@@ -579,7 +590,7 @@ func loadOrCreateConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return &Config{}, nil
+			return &Config{loadedVersion: sha256.Sum256(nil)}, nil
 		}
 		return nil, err
 	}
@@ -587,6 +598,7 @@ func loadOrCreateConfig(path string) (*Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
+	cfg.loadedVersion = sha256.Sum256(data)
 	return &cfg, nil
 }
 
@@ -635,13 +647,20 @@ var supportedConfigKeys = []string{
 	"telemetry.content_logging",
 }
 
-func setConfigValue(cfg *Config, key, value string) error {
+func configWarningOutput(out []io.Writer) io.Writer {
+	if len(out) > 0 {
+		return out[0]
+	}
+	return os.Stderr
+}
+
+func setConfigValue(cfg *Config, key, value string, warnTo ...io.Writer) error {
 	// Handle providers.<name>.<field> paths.
 	if strings.HasPrefix(key, "providers.") {
-		return setProviderValue(cfg, key, value)
+		return setProviderValue(cfg, key, value, warnTo...)
 	}
 	if strings.HasPrefix(key, "custom_providers.") {
-		return setCustomProviderValue(cfg, key, value)
+		return setCustomProviderValue(cfg, key, value, warnTo...)
 	}
 	if strings.HasPrefix(key, "mcp_servers.") {
 		return setMCPServerValue(cfg, key, value)
@@ -811,7 +830,7 @@ func setConfigValue(cfg *Config, key, value string) error {
 			return err
 		}
 		for _, w := range warnings {
-			fmt.Fprintf(os.Stderr, "[ocr] WARNING: %s\n", w)
+			fmt.Fprintf(configWarningOutput(warnTo), "[ocr] WARNING: %s\n", w)
 		}
 		cfg.Llm.RetryCodes = codes
 	default:
@@ -820,7 +839,7 @@ func setConfigValue(cfg *Config, key, value string) error {
 	return nil
 }
 
-func applyProviderField(providerName string, entry *ProviderEntry, field, key, value string) error {
+func applyProviderField(providerName string, entry *ProviderEntry, field, key, value string, warnTo ...io.Writer) error {
 	switch field {
 	case "api_key":
 		entry.APIKey = value
@@ -845,7 +864,7 @@ func applyProviderField(providerName string, entry *ProviderEntry, field, key, v
 		// same way the TUI drops url/api_key/auth_header when switching onto
 		// bedrock (see cpAmbientProtocol in provider_tui.go).
 		if normalized != llm.ProtocolAnthropicBedrock && (entry.AWSRegion != "" || entry.AWSProfile != "") {
-			fmt.Fprintf(os.Stderr, "[ocr] WARNING: clearing aws_region/aws_profile on %q: protocol %q does not use the AWS credential chain\n", providerName, normalized)
+			fmt.Fprintf(configWarningOutput(warnTo), "[ocr] WARNING: clearing aws_region/aws_profile on %q: protocol %q does not use the AWS credential chain\n", providerName, normalized)
 			entry.AWSRegion = ""
 			entry.AWSProfile = ""
 		}
@@ -881,7 +900,7 @@ func applyProviderField(providerName string, entry *ProviderEntry, field, key, v
 			return fmt.Errorf("invalid retry codes for %s: %w", key, err)
 		}
 		for _, w := range warnings {
-			fmt.Fprintf(os.Stderr, "[ocr] WARNING: %s\n", w)
+			fmt.Fprintf(configWarningOutput(warnTo), "[ocr] WARNING: %s\n", w)
 		}
 		entry.RetryCodes = codes
 	case "timeout_sec":
@@ -1016,17 +1035,17 @@ func ensureModelInList(models []string, model string) []string {
 	return append(out, model)
 }
 
-func setProviderValue(cfg *Config, key, value string) error {
+func setProviderValue(cfg *Config, key, value string, warnTo ...io.Writer) error {
 	dot := strings.LastIndex(key, ".")
 	if dot <= len("providers.") || dot == len(key)-1 {
 		return fmt.Errorf("invalid provider key %q: expected providers.<name>.<field>", key)
 	}
 	name, field := key[len("providers."):dot], key[dot+1:]
 	if _, isPreset := llm.LookupProvider(name); !isPreset {
-		return setCustomProviderField(cfg, name, field, key, value)
+		return setCustomProviderField(cfg, name, field, key, value, warnTo...)
 	}
 	entry := cfg.Providers[name]
-	if err := applyProviderField(name, &entry, field, key, value); err != nil {
+	if err := applyProviderField(name, &entry, field, key, value, warnTo...); err != nil {
 		return err
 	}
 	if cfg.Providers == nil {
@@ -1036,7 +1055,7 @@ func setProviderValue(cfg *Config, key, value string) error {
 	return nil
 }
 
-func setCustomProviderValue(cfg *Config, key, value string) error {
+func setCustomProviderValue(cfg *Config, key, value string, warnTo ...io.Writer) error {
 	dot := strings.LastIndex(key, ".")
 	if dot <= len("custom_providers.") || dot == len(key)-1 {
 		return fmt.Errorf("invalid custom provider key %q: expected custom_providers.<name>.<field>", key)
@@ -1045,7 +1064,7 @@ func setCustomProviderValue(cfg *Config, key, value string) error {
 	if preset, isPreset := llm.LookupProvider(name); isPreset {
 		return fmt.Errorf("custom provider name %q conflicts with a preset provider; use providers.%s.%s to configure the preset or choose a different custom provider name", name, preset.Name, field)
 	}
-	return setCustomProviderField(cfg, name, field, key, value)
+	return setCustomProviderField(cfg, name, field, key, value, warnTo...)
 }
 
 func isAuxiliaryProviderField(field string) bool {
@@ -1066,7 +1085,7 @@ func validateProviderName(name string) error {
 	return nil
 }
 
-func setCustomProviderField(cfg *Config, name, field, key, value string) error {
+func setCustomProviderField(cfg *Config, name, field, key, value string, warnTo ...io.Writer) error {
 	if err := validateProviderName(name); err != nil {
 		return fmt.Errorf("%s: %w", key, err)
 	}
@@ -1078,7 +1097,7 @@ func setCustomProviderField(cfg *Config, name, field, key, value string) error {
 		return fmt.Errorf("provider %q is not configured; set a core field first (protocol is required for every custom provider):\n  ocr config set %s.protocol <protocol>", name, providerKey)
 	}
 	entry := cfg.CustomProviders[name]
-	if err := applyProviderField(name, &entry, field, key, value); err != nil {
+	if err := applyProviderField(name, &entry, field, key, value, warnTo...); err != nil {
 		return err
 	}
 	if cfg.CustomProviders == nil {

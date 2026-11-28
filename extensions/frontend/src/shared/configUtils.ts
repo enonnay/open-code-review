@@ -46,10 +46,9 @@ export function describeActiveProvider(config: OcrConfig | null): ActiveProvider
 
   if (config.provider) {
     const preset = lookupPreset(config.provider);
+    const model = savedProviderModel(config, config.provider);
+    if (!model) return null;
     if (preset) {
-      const entry = config.providers[config.provider];
-      const model = entry?.model || config.model || '';
-      if (!model) return null;
       return {
         kind: 'official',
         name: config.provider,
@@ -58,12 +57,12 @@ export function describeActiveProvider(config: OcrConfig | null): ActiveProvider
       };
     }
     const entry = config.customProviders[config.provider];
-    if (!entry?.model) return null;
+    if (!entry) return null;
     return {
       kind: 'custom',
       name: config.provider,
       displayName: config.provider,
-      model: entry.model,
+      model,
       detail: entry.url,
     };
   }
@@ -90,12 +89,22 @@ export function isConfigReady(config: OcrConfig | null): boolean {
     const entry = preset
       ? config.providers[config.provider]
       : config.customProviders[config.provider];
-    if (!entry?.model) return false;
+    if (!entry || !savedProviderModel(config, config.provider)) return false;
     if (preset) return true;
-    return Boolean(entry.url && entry.protocol && entry.apiKey);
+    return Boolean(entry?.url && entry.protocol && entry.apiKey);
   }
 
   return Boolean(config.llm.url && config.llm.model && config.llm.authToken);
+}
+
+export function savedProviderModel(config: OcrConfig | null | undefined, name: string): string {
+  const entry = lookupPreset(name) ? config?.providers[name] : config?.customProviders[name];
+  return entry?.model || (config?.provider === name && config.model) || '';
+}
+
+function addFormField(entries: ConfigEntry[], key: string, input: string, stored: string | undefined) {
+  const value = input.trim();
+  if (input !== stored && value !== stored) entries.push({ key, value });
 }
 
 export function buildOfficialSaveEntries(
@@ -103,14 +112,16 @@ export function buildOfficialSaveEntries(
   model: string,
   apiKey: string,
   apiKeyChanged: boolean,
+  saved?: OcrConfig | null,
 ): ConfigEntry[] {
-  const entries: ConfigEntry[] = [
-    { key: 'provider', value: providerName },
-    { key: `providers.${providerName}.model`, value: model },
-  ];
-  if (apiKeyChanged && apiKey.trim()) {
+  const entries: ConfigEntry[] = [];
+  if (providerName !== saved?.provider) entries.push({ key: 'provider', value: providerName });
+  addFormField(entries, `providers.${providerName}.model`, model, savedProviderModel(saved, providerName));
+  if (apiKeyChanged && apiKey.trim() && apiKey.trim() !== saved?.providers[providerName]?.apiKey) {
     entries.push({ key: `providers.${providerName}.api_key`, value: apiKey.trim() });
   }
+  // Selecting a preset creates its entry, which the CLI needs even with an environment key.
+  if (!entries.length && !saved?.providers[providerName]) entries.push({ key: 'provider', value: providerName });
   return entries;
 }
 
@@ -149,22 +160,27 @@ export function buildCustomUpdateSaveEntries(params: {
   apiKey: string;
   apiKeyChanged: boolean;
   authHeader: string;
-}): ConfigEntry[] {
-  const entries: ConfigEntry[] = [
-    { key: `custom_providers.${params.name}.protocol`, value: params.protocol },
-    { key: `custom_providers.${params.name}.url`, value: params.url.trim() },
-    { key: `custom_providers.${params.name}.model`, value: params.model.trim() },
-    { key: 'provider', value: params.name },
-  ];
-  const models = params.models.trim();
-  if (models) {
-    entries.splice(3, 0, { key: `custom_providers.${params.name}.models`, value: models });
+}, saved?: OcrConfig | null): ConfigEntry[] {
+  const previous = saved?.customProviders[params.name];
+  const prefix = `custom_providers.${params.name}.`;
+  const entries: ConfigEntry[] = [];
+  for (const field of ['protocol', 'url', 'model'] as const) {
+    const original = field === 'model' ? savedProviderModel(saved, params.name) : previous?.[field];
+    if (!saved && field === 'protocol') {
+      entries.push({ key: prefix + field, value: params.protocol });
+    } else {
+      addFormField(entries, prefix + field, params[field], original);
+    }
   }
-  if (params.apiKeyChanged && params.apiKey.trim()) {
-    entries.push({ key: `custom_providers.${params.name}.api_key`, value: params.apiKey.trim() });
+  if (params.models.trim()) {
+    addFormField(entries, prefix + 'models', params.models, previous?.models?.join(', '));
+  }
+  if (params.name !== saved?.provider) entries.push({ key: 'provider', value: params.name });
+  if (params.apiKeyChanged && params.apiKey.trim() && params.apiKey.trim() !== previous?.apiKey) {
+    entries.push({ key: prefix + 'api_key', value: params.apiKey.trim() });
   }
   if (params.authHeader.trim()) {
-    entries.push({ key: `custom_providers.${params.name}.auth_header`, value: params.authHeader.trim() });
+    addFormField(entries, prefix + 'auth_header', params.authHeader, previous?.authHeader);
   }
   return entries;
 }

@@ -33,17 +33,18 @@ class ConfigUtilsTest {
     }
 
     @Test
-    fun `preset provider without a model is not ready`() {
+    fun `preset provider can use the active model when its entry has none`() {
         val config = OcrConfig(
             provider = "kimi",
             providers = mapOf("kimi" to ProviderEntry(apiKey = "sk-x")),
         )
         assertFalse(isConfigReady(config))
+        assertTrue(isConfigReady(config.copy(model = "kimi-k2")))
     }
 
     @Test
     fun `preset provider without an entry is not ready`() {
-        assertFalse(isConfigReady(OcrConfig(provider = "kimi")))
+        assertFalse(isConfigReady(OcrConfig(provider = "kimi", model = "kimi-k2")))
     }
 
     @Test
@@ -64,6 +65,7 @@ class ConfigUtilsTest {
         assertFalse(isConfigReady(custom(full.copy(protocol = ""))))
         assertFalse(isConfigReady(custom(full.copy(apiKey = ""))))
         assertFalse(isConfigReady(custom(full.copy(model = ""))))
+        assertTrue(isConfigReady(custom(full.copy(model = "")).copy(model = "m")))
     }
 
     @Test
@@ -71,6 +73,7 @@ class ConfigUtilsTest {
         // Names outside the preset table are checked only in custom_providers; entries in the wrong container are not ready.
         val config = OcrConfig(
             provider = "my-llm",
+            model = "m",
             providers = mapOf("my-llm" to ProviderEntry(model = "m", url = "u", protocol = "p", apiKey = "k")),
         )
         assertFalse(isConfigReady(config))

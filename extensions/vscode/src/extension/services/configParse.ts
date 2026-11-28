@@ -46,7 +46,3 @@ export function parseConfig(raw: string): OcrConfig | null {
     language: j.language || 'Chinese',
   };
 }
-
-export function toConfigSetArgs(key: string, value: string): string[] {
-  return ['config', 'set', key, value];
-}

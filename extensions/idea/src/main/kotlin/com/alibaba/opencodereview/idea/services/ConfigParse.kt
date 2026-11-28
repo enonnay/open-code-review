@@ -3,6 +3,7 @@
 
 package com.alibaba.opencodereview.idea.services
 
+import com.alibaba.opencodereview.idea.model.ConfigEntry
 import com.alibaba.opencodereview.idea.model.LlmConfig
 import com.alibaba.opencodereview.idea.model.OcrConfig
 import com.alibaba.opencodereview.idea.model.OcrJson
@@ -77,4 +78,5 @@ private fun isExplicitFalse(element: JsonElement?): Boolean {
     return !prim.isString && prim.content == "false"
 }
 
-fun toConfigSetArgs(key: String, value: String): List<String> = listOf("config", "set", key, value)
+fun toConfigSetArgs(entries: List<ConfigEntry>): List<String> =
+    listOf("config", "set", "--") + entries.flatMap { listOf(it.key, it.value) }

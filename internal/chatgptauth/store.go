@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/alibaba/open-code-review/internal/filelock"
 )
 
 var ErrNotFound = errors.New("no ChatGPT registration found; run ocr auth login --provider chatgpt")
@@ -178,26 +180,7 @@ func (s Store) withLock(ctx context.Context, fn func() error) error {
 	if err := f.Chmod(0600); err != nil {
 		return err
 	}
-	for {
-		acquired, err := tryLock(f)
-		if err != nil {
-			return err
-		}
-		if acquired {
-			defer unlock(f)
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			return fn()
-		}
-		timer := time.NewTimer(25 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
+	return filelock.With(ctx, f, fn)
 }
 func (s Store) Host(ctx context.Context) (string, error) {
 	var id string

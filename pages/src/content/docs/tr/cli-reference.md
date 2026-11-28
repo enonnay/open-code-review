@@ -68,7 +68,7 @@ ocr review --commit HEAD | gh issue comment 123 --body-file -
 | `ocr review` | `ocr r` | Kod incelemesi yapar ve yorumları üretir. |
 | `ocr scan` | `ocr s` | Git farkı gerektirmeden dosyaların tamamını tarar. |
 | `ocr rules check <file>` | — | Yola uygulanan kuralı ve kaynağını gösterir. |
-| `ocr config set <key> <value>` | — | Ayarı `~/.opencodereview/config.json` dosyasına kaydeder. |
+| `ocr config set <key> <value> [key value]...` | — | Bir veya daha fazla ayarı `~/.opencodereview/config.json` dosyasına kaydeder. |
 | `ocr config unset custom_providers.<name>` | — | Özel sağlayıcıyı siler; etkinse `provider`/`model` değerlerini temizler. |
 | `ocr config provider` | — | Etkileşimli sağlayıcı kurulumunu açar. |
 | `ocr config model` | — | Etkileşimli model seçimini açar. |
@@ -510,13 +510,13 @@ Rule:
 Anahtarları `~/.opencodereview/config.json` dosyasına kaydeder ve etkileşimli kurulum sunar. Dört alt komut:
 
 ```text
-ocr config set <key> <value>
+ocr config set <key> <value> [key value]...
 ocr config unset <key>                     Clear a saved key
 ocr config provider                        Interactive provider setup
 ocr config model                           Interactive model selection
 ```
 
-- **`set`** — Tek ayarı etkileşimsiz yazar. `effort`, `low` / `medium` / `high` kabul eder ve her çalıştırmanın varsayılanını belirler; `--effort` tek çağrıda önceliklidir.
+- **`set`** — Anahtar-değer çiftlerini sırayla doğrular ve tümü geçerliyse tek seferde kaydeder. Dosyanın birden çok sabit bağlantısı varsa veya dosya sistemi atomik değiştirmeyi desteklemiyorsa anahtarları tek tek ayarlayın. `effort`, `low` / `medium` / `high` kabul eder ve her çalıştırmanın varsayılanını belirler; `--effort` tek çağrıda önceliklidir.
 - **`unset`** — Kayıtlı anahtarı temizler. `provider`, `max_tokens`, `effort`, `custom_providers.<name>` ve `mcp_servers.<name>` desteklenir. `effort` temizlenirse `medium` döner. Etkin sağlayıcı silinirse `provider` ve `model` temizlenir; yenisini `ocr config provider` ile seçin.
 - **`provider`** — Etkileşimli kurulumu açar; ek argüman almaz. Etkileşimsiz kullanım: `ocr config set provider <name>`.
 - **`model`** — Etkileşimli model seçimini açar; ek argüman almaz. Etkileşimsiz kullanım: `ocr config set model <name>`.

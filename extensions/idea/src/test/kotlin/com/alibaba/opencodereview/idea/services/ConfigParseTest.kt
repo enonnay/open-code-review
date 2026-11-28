@@ -3,6 +3,7 @@
 
 package com.alibaba.opencodereview.idea.services
 
+import com.alibaba.opencodereview.idea.model.ConfigEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -135,6 +136,7 @@ class ConfigParseTest {
 
     @Test
     fun `config set argument order is fixed`() {
-        assertEquals(listOf("config", "set", "provider", "openai"), toConfigSetArgs("provider", "openai"))
+        val entries = listOf(ConfigEntry("provider", "openai"), ConfigEntry("model", "--custom"))
+        assertEquals(listOf("config", "set", "--", "provider", "openai", "model", "--custom"), toConfigSetArgs(entries))
     }
 }

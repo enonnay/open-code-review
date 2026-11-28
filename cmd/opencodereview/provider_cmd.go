@@ -4,6 +4,8 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -43,6 +45,7 @@ func runConfigProvider() error {
 		return nil
 	}
 
+	cfg = final.existingCfg
 	result := final.result()
 
 	if result.isManual {
@@ -79,7 +82,7 @@ func applyProviderDeletions(configPath string, cfg *Config, names []string) (boo
 		}
 		fmt.Printf("Deleted custom provider %q.\n", name)
 	}
-	if err := saveConfig(configPath, cfg); err != nil {
+	if err := saveProviderConfig(configPath, cfg); err != nil {
 		return false, err
 	}
 	return clearedActive, nil
@@ -141,7 +144,7 @@ func applyManualConfig(configPath string, cfg *Config, result providerTUIResult)
 		cfg.Llm.UseAnthropic = &f
 	}
 
-	if err := saveConfig(configPath, cfg); err != nil {
+	if err := saveProviderConfig(configPath, cfg); err != nil {
 		return err
 	}
 
@@ -209,7 +212,7 @@ func applyCustomProviderConfig(configPath string, cfg *Config, result providerTU
 		cfg.Model = model
 	}
 
-	if err := saveConfig(configPath, cfg); err != nil {
+	if err := saveProviderConfig(configPath, cfg); err != nil {
 		return err
 	}
 
@@ -315,7 +318,7 @@ func applyOfficialProviderConfig(configPath string, cfg *Config, result provider
 	cfg.Provider = result.provider
 	cfg.Model = model
 
-	if err := saveConfig(configPath, cfg); err != nil {
+	if err := saveProviderConfig(configPath, cfg); err != nil {
 		return err
 	}
 
@@ -399,6 +402,10 @@ func runConfigModel() error {
 		return nil
 	}
 
+	cfg = final.existingCfg
+	if cfg.Provider != final.providerName {
+		return errConfigChanged
+	}
 	selectedModel := final.selectedModel()
 	if selectedModel == "" {
 		return fmt.Errorf("model name cannot be empty")
@@ -427,7 +434,7 @@ func runConfigModel() error {
 	}
 	cfg.Model = selectedModel
 
-	if err := saveConfig(configPath, cfg); err != nil {
+	if err := saveProviderConfig(configPath, cfg); err != nil {
 		return err
 	}
 
@@ -435,14 +442,35 @@ func runConfigModel() error {
 	return nil
 }
 
-func saveConfig(path string, cfg *Config) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create config dir: %w", err)
-	}
+// The wizard can stay open while another process updates the configuration.
+func saveProviderConfig(path string, cfg *Config) error {
 	data, err := json.MarshalIndent(cfg, "", "    ")
 	if err != nil {
 		return fmt.Errorf("marshal config: %w", err)
+	}
+	err = updateConfigFile(context.Background(), path, false, func(before []byte) ([]byte, error) {
+		if cfg.loadedVersion != ([sha256.Size]byte{}) && cfg.loadedVersion != sha256.Sum256(before) {
+			return nil, errConfigChanged
+		}
+		return data, nil
+	})
+	if err == nil {
+		cfg.loadedVersion = sha256.Sum256(data)
+	}
+	return err
+}
+
+func saveConfig(path string, cfg *Config) error {
+	data, err := json.MarshalIndent(cfg, "", "    ")
+	if err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+	return writeConfigInPlace(path, data)
+}
+
+func writeConfigInPlace(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create config dir: %w", err)
 	}
 	// WriteFile applies 0o600 only when creating the file; existing files keep
 	// their prior permissions. Tighten an existing config before writing any

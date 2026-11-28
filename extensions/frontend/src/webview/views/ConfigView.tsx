@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
-import { ConfigEntry, ConfigPanelFocus, ProviderTab, buildCustomCreateSaveEntries, buildCustomUpdateSaveEntries, buildOfficialSaveEntries, describeActiveProvider, detectInitialTab, isConfigReady, isValidProviderName, listCustomProviderNames } from '../../shared/configUtils';
+import { ConfigEntry, ConfigPanelFocus, ProviderTab, buildCustomCreateSaveEntries, buildCustomUpdateSaveEntries, buildOfficialSaveEntries, describeActiveProvider, detectInitialTab, isConfigReady, isValidProviderName, listCustomProviderNames, savedProviderModel } from '../../shared/configUtils';
 import { mergeModelLists, PROVIDER_PRESETS, usesAmbientAuth } from '../../shared/providers';
 import { EnvCheckResult, LogLine, OcrConfig } from '../../shared/types';
 import { CliStatus, ConnTest } from '../configStore';
@@ -341,7 +341,7 @@ function OfficialForm({ wide, config, connTest, onBack, onTest, onSave }: FormPr
     [preset.models, savedEntry?.models, providerName],
   );
 
-  const initialModel = savedEntry?.model || modelOptions[0] || '';
+  const initialModel = savedProviderModel(config, providerName) || modelOptions[0] || '';
   const [modelChoice, setModelChoice] = useState(
     modelOptions.includes(initialModel) ? initialModel : MODEL_CUSTOM,
   );
@@ -352,19 +352,20 @@ function OfficialForm({ wide, config, connTest, onBack, onTest, onSave }: FormPr
   const [apiKeyTouched, setApiKeyTouched] = useState(false);
   const hasStoredKey = Boolean(savedEntry?.apiKey);
 
-  const resolvedModel = modelChoice === MODEL_CUSTOM ? customModel.trim() : modelChoice;
-  const canSave = resolvedModel !== '';
+  const model = modelChoice === MODEL_CUSTOM ? customModel : modelChoice;
+  const canSave = model.trim() !== '';
 
-  const buildEntries = () => buildOfficialSaveEntries(
+  const buildEntries = (saved?: OcrConfig | null) => buildOfficialSaveEntries(
     providerName,
-    resolvedModel,
+    model,
     apiKey,
     apiKeyTouched || !hasStoredKey,
+    saved,
   );
 
   const save = () => {
     if (!canSave) return;
-    onSave(buildEntries());
+    onSave(buildEntries(config));
   };
 
   const test = () => {
@@ -382,7 +383,7 @@ function OfficialForm({ wide, config, connTest, onBack, onTest, onSave }: FormPr
             const nextPreset = PROVIDER_PRESETS.find((p) => p.name === v);
             const entry = config?.providers[v];
             const models = mergeModelLists(nextPreset?.models ?? [], entry?.models ?? []);
-            const m = entry?.model || models[0] || '';
+            const m = savedProviderModel(config, v) || models[0] || '';
             setModelChoice(models.includes(m) ? m : MODEL_CUSTOM);
             setCustomModel(models.includes(m) ? '' : m);
             setApiKey('');
@@ -444,7 +445,7 @@ function CustomForm({
     (entry?.protocol as 'anthropic' | 'openai') || 'openai',
   );
   const [url, setUrl] = useState(entry?.url ?? '');
-  const [model, setModel] = useState(entry?.model ?? '');
+  const [model, setModel] = useState(isCreate ? '' : savedProviderModel(config, selection));
   const [models, setModels] = useState((entry?.models ?? []).join(', '));
   const [apiKey, setApiKey] = useState('');
   const [apiKeyTouched, setApiKeyTouched] = useState(false);
@@ -465,7 +466,7 @@ function CustomForm({
     authHeader,
   });
 
-  const buildEditEntries = () => buildCustomUpdateSaveEntries({
+  const buildEditEntries = (saved?: OcrConfig | null) => buildCustomUpdateSaveEntries({
     name: name.trim(),
     protocol,
     url,
@@ -474,13 +475,13 @@ function CustomForm({
     apiKey,
     apiKeyChanged: apiKeyTouched || !entry?.apiKey,
     authHeader,
-  });
+  }, saved);
 
-  const buildEntries = () => (isCreate ? buildCreateEntries() : buildEditEntries());
+  const buildEntries = isCreate ? buildCreateEntries : buildEditEntries;
 
   const save = () => {
     if (!canSave) return;
-    onSave(buildEntries());
+    onSave(buildEntries(config));
   };
 
   const test = () => {
